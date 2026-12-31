@@ -976,7 +976,7 @@ impl Bar {
         if let Some(p) = pill {
             return (p.x, p.frame.size.get().0 / self.k);
         }
-        self.items.iter().find(|i| i.id == id).map_or((0.0, 0.0), |i| (i.x, i.w))
+        self.items.iter().find(|i| i.id == id && i.shown).map_or((self.w / 2.0, 0.0), |i| (i.x, i.w))
     }
 
     /// Every panel on this bar from left to right, for the arrow keys.

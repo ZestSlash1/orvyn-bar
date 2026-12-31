@@ -198,9 +198,14 @@ impl Sheet {
         let k = d.k;
         self.put_on(g, theme, k)?;
         self.frame.resize(g, px(page.w, k), px(page.h, k), 300, Ease::Out)?;
+        let was = self.selected.and_then(|i| Some((i, self.act(i)?)));
         self.fill(g, page, false)?;
         // What was under the pointer may have moved or gone.
-        let still = self.selected.filter(|i| self.page.as_ref().is_some_and(|p| *i < p.hits.len()));
+        let still = was.and_then(|(i, act)| {
+            let hits = &self.page.as_ref()?.hits;
+            let same = |i: &usize| hits.get(*i).is_some_and(|h| h.act == act);
+            Some(i).filter(same).or_else(|| (0..hits.len()).find(same)).or(Some(i).filter(|i| *i < hits.len()))
+        });
         self.select(g, still)
     }
 
@@ -402,14 +407,15 @@ impl Sheet {
 
     fn scroll_to(&mut self, g: &Gfx, to: f32, smooth: bool) -> Result<()> {
         let (Some(d), Some(page)) = (&self.dress, &self.page) else { return Ok(()) };
-        let Some(s) = &page.scroll else { return Ok(()) };
+        // The panel before this one may have left its mark behind.
+        let Some(s) = &page.scroll else { return g.fade(&d.thumb, 0.0, 80) };
         let most = (s.h - s.view.h).max(0.0);
-        self.scroll = to.clamp(0.0, most);
+        let from = std::mem::replace(&mut self.scroll, to.clamp(0.0, most));
         if let Some(l) = &self.scroll_layer {
             let at = v3(0.0, -px(self.scroll, d.k));
             if smooth {
                 g.vector3(&l.visual, h!("Offset"), None, at, 220, 0, Ease::Out)?;
-            } else if most > 0.0 {
+            } else if most > 0.0 || from != 0.0 {
                 l.visual.StopAnimation(h!("Offset"))?;
                 l.visual.SetOffset(at)?;
             }

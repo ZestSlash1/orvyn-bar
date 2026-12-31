@@ -849,7 +849,7 @@ impl App {
                 if let Some(s) = self.facts.config.services.get(i) {
                     let command = config::expand(if on { &s.start } else { &s.stop });
                     let folder = std::path::Path::new(&command).parent().map(|p| p.display().to_string()).unwrap_or_default();
-                    apps::shell_open(&command, "", &folder);
+                    apps::run_aside(&command, &folder);
                 }
             }
             Act::RestartContainer(id) => {

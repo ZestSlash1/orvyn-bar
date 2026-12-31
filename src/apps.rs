@@ -214,6 +214,15 @@ pub fn bring_forward(hwnd: HWND) {
 }
 
 pub fn shell_open(target: &str, args: &str, dir: &str) {
+    shell_run(target, args, dir, SW_SHOWNORMAL);
+}
+
+/// Starts a program or script that works in the background: its window stays down and takes nothing from the person.
+pub fn run_aside(target: &str, dir: &str) {
+    shell_run(target, "", dir, SW_SHOWMINNOACTIVE);
+}
+
+fn shell_run(target: &str, args: &str, dir: &str, how: SHOW_WINDOW_CMD) {
     let (target, args, dir) = (HSTRING::from(target), HSTRING::from(args), HSTRING::from(dir));
     unsafe {
         ShellExecuteW(
@@ -222,7 +231,7 @@ pub fn shell_open(target: &str, args: &str, dir: &str) {
             &target,
             if args.is_empty() { PCWSTR::null() } else { PCWSTR(args.as_ptr()) },
             if dir.is_empty() { PCWSTR::null() } else { PCWSTR(dir.as_ptr()) },
-            SW_SHOWNORMAL,
+            how,
         );
     }
 }
