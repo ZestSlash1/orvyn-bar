@@ -1,0 +1,37 @@
+name: Something is wrong
+description: A glitch, a crash or a wrong number
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what did you expect?
+      description: A picture or a short recording helps a lot. Check it for private names first.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it too?
+      placeholder: |
+        1. Open the control centre
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The number at the bottom of the Orb menu.
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11, 26100
+    validations:
+      required: true
+  - type: input
+    id: displays
+    attributes:
+      label: Displays
+      placeholder: 1920x1080 at 100% and 2560x1440 at 150%

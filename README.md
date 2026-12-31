@@ -1,0 +1,95 @@
+<p align="center"><img src="docs/orb.png" width="112" alt=""></p>
+<h1 align="center">Orvyn Bar</h1>
+<p align="center">A menu bar for Windows, with real glass and living light.<br>Native Rust, no browser inside, one small file.</p>
+
+<p align="center"><img src="docs/hero.webp" width="100%" alt="The bar in use: switching apps, opening the control centre, changing between the Frosted, Clear and Obsidian materials, then looking at the graphics card, servers and calendar"></p>
+
+It puts what you keep checking in one line at the top of the screen: the app in front and its menus, what is playing, what
+Claude Code is working on, the apps you use most, your servers, your graphics card, the network, the sound and the time.
+Windows keep clear of it, and it steps aside when something goes full screen.
+
+## Get it
+
+1. Download `orvyn-bar.exe` from the [latest release](https://github.com/ZestSlash1/orvyn-bar/releases/latest).
+2. In the folder you saved it to, run:
+
+```powershell
+.\orvyn-bar.exe --install
+```
+
+That copies it to your user folder, starts it with Windows and lists it under **Installed apps**, where you can remove it
+again. It needs no administrator. Without `--install` it simply runs from where it is.
+
+The file isn't signed with a paid certificate, so Windows may warn you the first time. Every release lists its SHA-256, and
+you can check that GitHub built it from this source:
+
+```powershell
+gh attestation verify orvyn-bar.exe --repo ZestSlash1/orvyn-bar
+```
+
+Built and tested on Windows 11. Windows 10 is untested.
+
+## Three materials
+
+<p align="center"><img src="docs/materials.png" width="100%" alt="The control centre in Obsidian, Frosted and Clear"></p>
+
+- **Obsidian** is solid and dark.
+- **Frosted** blurs and deepens whatever is behind it.
+- **Clear** lets the desktop itself through. Over a bright wallpaper, the bar's text turns dark.
+
+Switch in the control centre. The light has three settings too: full, soft and off.
+
+## What it shows
+
+<p align="center"><img src="docs/panels.png" width="100%" alt="The compute, sound and calendar panels"></p>
+
+- **The app in front**, with menus that press that app's own shortcuts. Browsers, terminals, editors and File Explorer
+  have their own sets, and [you can add more](docs/settings.md#menus).
+- **The pill in the middle** shows what matters now: a server that stopped answering, then Claude Code at work, then music.
+- **Your apps.** On the first start it picks the six you use most, from a count Windows already keeps.
+- **Compute:** processor, memory and graphics card. It uses Windows' own figures, so no vendor software is needed; tested on
+  NVIDIA.
+- **Servers:** the machines you list, Docker containers and Tailscale devices.
+- **Sound, network, battery and calendar**, each a click away. Scroll on the speaker to change the volume.
+
+Once a panel is open, move along the bar to look through the others, or use the arrow keys.
+
+## Small on purpose
+
+| | |
+| --- | --- |
+| Memory, as Task Manager shows it | about 13 MB, with bars on two displays |
+| Processor | 1 to 2% of one core with the light moving |
+| Program | one file, 1 MB, fonts and icons included |
+
+Measured on one PC: Windows 11, two 1080p displays, the main one at 239 Hz. The Windows compositor draws the glass and the
+light, so part of the cost shows up under Desktop Window Manager.
+
+The first version of this bar was a web page in a WebView2 window. It used 386 to 464 MB. This one paints each picture once
+with Direct2D, and Windows' own compositor moves, blurs and lights it.
+
+## Private by default
+
+No account, no telemetry, no update check. The bar connects only to the servers you list in its settings. Everything else
+stays on your PC: it reads Windows' own usage count, the sessions Claude Code saves in your user folder, and the local
+pipes of Docker and Tailscale.
+
+## Settings
+
+One file, which the bar reads again as soon as you save it: [docs/settings.md](docs/settings.md).
+
+## Build it
+
+```powershell
+git clone https://github.com/ZestSlash1/orvyn-bar
+cd orvyn-bar
+cargo run --release
+```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how it is put together, and how to try changes in a demo window.
+
+## Licence
+
+[MIT](LICENSE). The fonts, Geist and JetBrains Mono, come under the
+[SIL Open Font License](assets/fonts/Geist-OFL.txt). App names belong to their owners. Their icons here were drawn for this
+project, and none of those companies is connected with it.

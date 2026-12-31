@@ -1,0 +1,4 @@
+/target
+# A portable copy keeps its settings beside the program. They can hold private host names.
+config.json
+config.json.tmp
