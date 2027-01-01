@@ -68,5 +68,7 @@ jobs:
         run: |
           $files = "orvyn-bar.exe", "Orvyn-Bar-macOS.zip"
           Set-Location target/release
-          $files | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $_" } | Set-Content SHA256SUMS.txt
+          # With plain line ends, or `shasum -c` on a Mac looks for files that are not there.
+          $sums = $files | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $_`n" }
+          Set-Content SHA256SUMS.txt (-join $sums) -NoNewline
           gh release create $env:GITHUB_REF_NAME $files SHA256SUMS.txt --title "Orvyn Bar $env:GITHUB_REF_NAME" --generate-notes
