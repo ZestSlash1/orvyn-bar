@@ -102,8 +102,8 @@ for less motion.
 | | Apple Silicon | Intel |
 | --- | --- | --- |
 | Memory, as Activity Monitor shows it, just started | 11 MB | 8 MB |
-| After every panel was open | 16 MB | 18 MB |
-| The same, drawn for a Retina display | 18 MB | 24 MB |
+| After every panel was open | 16 MB | 19 MB |
+| The same, drawn for a Retina display | 18 MB | 22 MB |
 | Processor, with nothing going on | under 0.5% of one core | under 0.5% of one core |
 
 Measured on GitHub's Macs with macOS 15 and one display. The two rows with panels come from the demo, with a wallpaper of
@@ -119,6 +119,8 @@ stays on your computer: it reads Windows' own usage count or the apps in your Do
 user folder, and the local connections of Docker and Tailscale.
 
 ## Settings
+
+<p align="center"><img src="docs/settings.png" width="100%" alt="The settings window: the apps on the bar, one app with its picture, and a server whose address is being written"></p>
 
 Choose **Bar Settings…** in the Orb menu. Your apps, servers, services and menus are all there, and so is everything else.
 It is kept in one file that you can also change by hand: [docs/settings.md](docs/settings.md).
