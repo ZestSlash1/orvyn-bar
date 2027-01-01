@@ -88,6 +88,16 @@ light, so part of the cost shows up under Desktop Window Manager.
 The Mac version is built the same way, on Core Animation. Its light stands still in Low Power Mode, and when you ask macOS
 for less motion.
 
+| | Apple Silicon | Intel |
+| --- | --- | --- |
+| Memory, as Activity Monitor shows it, just started | 11 MB | 8 MB |
+| After every panel was open | 16 MB | 18 MB |
+| The same, drawn for a Retina display | 18 MB | 24 MB |
+| Processor, with nothing going on | about 0.2% of one core | about 0.2% of one core |
+
+Measured on GitHub's Macs with macOS 15 and one display. The two rows with panels come from the demo, with a wallpaper of
+Apple's. macOS itself draws the glass and the light, so part of the cost shows up under WindowServer.
+
 The first version of this bar was a web page in a WebView2 window. It used 386 to 464 MB. This one paints each picture once
 with Direct2D, and Windows' own compositor moves, blurs and lights it.
 
