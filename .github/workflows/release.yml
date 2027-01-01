@@ -21,8 +21,23 @@ jobs:
           name: mac
           path: target/mac/Orvyn-Bar-macOS.zip
 
-  release:
+  # The very file that gets released has to open on both kinds of Mac.
+  check-mac:
     needs: mac
+    strategy:
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac
+          path: target/mac
+      - run: bash packaging/mac/check.sh target/mac/Orvyn-Bar-macOS.zip
+
+  release:
+    needs: [mac, check-mac]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,6 +48,10 @@ jobs:
           if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Cargo.toml says $version" }
       - run: cargo test --locked
       - run: cargo build --locked --release
+      - name: Install it, look at it and remove it
+        timeout-minutes: 5
+        shell: pwsh
+        run: packaging/windows/check.ps1 target/release/orvyn-bar.exe pictures
       - uses: actions/download-artifact@v4
         with:
           name: mac

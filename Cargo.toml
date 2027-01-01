@@ -1,6 +1,6 @@
 [package]
 name = "orvyn-bar"
-version = "1.0.1"
+version = "1.2.0"
 edition = "2021"
 rust-version = "1.85"
 description = "A menu bar for Windows and macOS, with real glass and living light. Native Rust, no browser inside."

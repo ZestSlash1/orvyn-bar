@@ -22,6 +22,16 @@ jobs:
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked --release
+      - run: cargo build --locked --release --features demo --target-dir target/demo
+      - name: Install it, look at it and remove it
+        timeout-minutes: 5
+        shell: pwsh
+        run: packaging/windows/check.ps1 target/release/orvyn-bar.exe pictures target/demo/release/orvyn-bar.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-pictures
+          path: pictures
       - uses: actions/upload-artifact@v4
         with:
           name: orvyn-bar
@@ -62,6 +72,9 @@ jobs:
         run: bash packaging/mac/package.sh
       - name: Run the app and measure it
         run: bash packaging/mac/measure.sh pictures/app.real.png | tee pictures/measured.txt
+      - name: Install it, open it and remove it
+        timeout-minutes: 5
+        run: bash packaging/mac/check.sh target/mac/Orvyn-Bar-macOS.zip pictures/installed.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:
