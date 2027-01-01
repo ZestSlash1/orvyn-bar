@@ -45,13 +45,14 @@ jobs:
         timeout-minutes: 5
         run: |
           cargo build --locked --release --features demo
-          mkdir pictures
+          mkdir -p pictures/laptop
           ./target/release/orvyn-bar --demo pictures
-          ls -l pictures
+          ./target/release/orvyn-bar --demo pictures/laptop --laptop
+          ls pictures pictures/laptop
       - name: Package
         run: bash packaging/mac/package.sh
       - name: Run the app and measure it
-        run: bash packaging/mac/measure.sh | tee pictures/measured.txt
+        run: bash packaging/mac/measure.sh pictures/app.real.png | tee pictures/measured.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

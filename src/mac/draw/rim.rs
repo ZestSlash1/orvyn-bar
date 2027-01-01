@@ -60,7 +60,7 @@ impl Rim {
         let (line, glow, name) = colours(self.shape, self.trouble.get());
         let mut discs = self.discs.borrow_mut();
         for old in discs.drain(2..) {
-            old.layer().removeFromSuperlayer();
+            old.leave();
         }
         for (part, stops, called) in [(&self.glow, glow, "glow"), (&self.line, line, "line")] {
             let light = g.sprite(&g.picture(&format!("disc {name} {called}"), DISC as i32, DISC as i32, |x, y| disc(stops, x, y))?)?;

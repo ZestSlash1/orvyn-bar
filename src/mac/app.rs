@@ -297,6 +297,10 @@ impl App {
         if !self.facts.config.all_displays || self.is_demo() {
             now.truncate(1);
         }
+        #[cfg(feature = "demo")]
+        if let Some(tour) = &self.demo {
+            now.iter_mut().for_each(|d| tour.change(d));
+        }
         if now == self.displays && !self.bars.is_empty() {
             return Ok(());
         }

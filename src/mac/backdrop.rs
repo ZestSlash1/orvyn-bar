@@ -1,5 +1,6 @@
 //! The demo's own wallpaper on a Mac, and a tour that takes pictures of everything:
-//! `orvyn-bar --demo [folder]`. With a folder it saves its pictures there and ends; without one it stays.
+//! `orvyn-bar --demo [folder]`. With a folder it saves its pictures there, and what the program costs by then, and ends;
+//! without one it stays. `--laptop` draws everything as on a display with twice the pixels and a camera housing.
 use super::wallpaper;
 use crate::act::Act;
 use crate::app::Start;
@@ -7,6 +8,7 @@ use crate::bar::Panel;
 use crate::config::Material;
 use crate::image::Source;
 use crate::page::{Further, Part, Row};
+use crate::window::Display;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use std::sync::Arc;
@@ -25,6 +27,8 @@ pub enum Step {
 
 pub struct Tour {
     pub wallpaper: Source,
+    /// Draw as on a laptop, whatever this display is.
+    laptop: bool,
     /// Whether the program ends with it.
     pub ends: bool,
     folder: String,
@@ -34,13 +38,27 @@ pub struct Tour {
 }
 
 impl Tour {
+    pub fn change(&self, d: &mut Display) {
+        if self.laptop {
+            let (w, h) = (d.frame.size.width as f32, d.frame.size.height as f32);
+            (d.k, d.tall, d.notch) = (2.0, 37.0, Some((w / 2.0 - 92.0, w / 2.0 + 92.0)));
+            (d.screen.right, d.screen.bottom) = ((w * 2.0) as i32, (h * 2.0) as i32);
+        }
+    }
+
     /// Takes the picture of the step before, then tells the next one.
     pub fn next(&mut self) -> Option<(Step, u32)> {
         if !self.picture.is_empty() {
             let file = format!("{}/{}.png", self.folder, self.picture);
             let _ = std::process::Command::new("/usr/sbin/screencapture").args(["-x", "-m", &file]).status();
         }
-        let (step, ms, picture) = self.steps.next()?;
+        let Some((step, ms, picture)) = self.steps.next() else {
+            let id = std::process::id().to_string();
+            if let (true, Ok(out)) = (self.ends, std::process::Command::new("/usr/bin/footprint").args(["-p", &id]).output()) {
+                let _ = std::fs::write(format!("{}/memory.txt", self.folder), out.stdout);
+            }
+            return None;
+        };
         self.picture = picture;
         Some((step, ms))
     }
@@ -166,5 +184,6 @@ pub fn start(args: &[String]) -> Option<Start> {
     let steps = if folder.is_some() { steps() } else { Vec::new() };
     let ends = folder.is_some();
     let wallpaper = Source::Pixels(pixels, w, h);
-    Some(Start { demo: Some(Tour { wallpaper, ends, folder: folder.unwrap_or_default(), steps: steps.into_iter(), picture: "" }) })
+    let laptop = args.iter().any(|a| a == "--laptop");
+    Some(Start { demo: Some(Tour { wallpaper, laptop, ends, folder: folder.unwrap_or_default(), steps: steps.into_iter(), picture: "" }) })
 }

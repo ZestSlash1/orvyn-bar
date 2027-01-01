@@ -428,7 +428,7 @@ impl Gfx {
         list.retain(|(when, what)| {
             if *when <= now {
                 match what {
-                    Later::Remove(v) => v.layer().removeFromSuperlayer(),
+                    Later::Remove(v) => v.leave(),
                     Later::Unmask(v) => unsafe { v.layer().setMask(None) },
                 }
             }
@@ -622,12 +622,12 @@ fn fit(what: &Visual, part: Part, w: f32, h: f32) {
 }
 
 pub fn put_on_top(parent: &ContainerVisual, child: &Visual) -> Result<()> {
-    parent.layer().addSublayer(child.layer());
+    parent.add(child);
     Ok(())
 }
 
 pub fn take_off(_: &ContainerVisual, child: &Visual) -> Result<()> {
-    child.layer().removeFromSuperlayer();
+    child.leave();
     Ok(())
 }
 

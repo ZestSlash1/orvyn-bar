@@ -1,5 +1,6 @@
 #!/bin/bash
-# Starts the packaged app, lets it settle and prints what it costs. Ends it again.
+# Starts the packaged app, lets it settle and prints what it costs. Ends it again. Given a file name, it also saves a
+# picture of the display there.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 "target/mac/Orvyn Bar.app/Contents/MacOS/orvyn-bar" &
@@ -8,6 +9,7 @@ trap 'kill $pid 2>/dev/null || true' EXIT
 seconds() { ps -o time= -p "$pid" | awk -F'[:.]' '{ print ($1 * 60) + $2 + $3 / 100 }'; }
 
 sleep 12
+if [ -n "${1:-}" ]; then screencapture -x -m "$1"; fi
 before=$(seconds)
 sleep 20
 after=$(seconds)

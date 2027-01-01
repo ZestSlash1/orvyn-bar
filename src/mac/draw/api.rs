@@ -7,7 +7,7 @@ use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGImage;
 use objc2_foundation::{ns_string, NSString};
 use objc2_quartz_core::{CALayer, CATransform3D};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 /// Nothing here can fail, but the shared code is written for a system where everything can.
@@ -102,6 +102,9 @@ pub struct Node {
     scale: Cell<(f64, f64)>,
     /// In radians.
     angle: Cell<f64>,
+    /// A visual lives as long as it is in the tree, whether or not anyone else keeps it.
+    children: RefCell<Vec<Visual>>,
+    parent: RefCell<Weak<Node>>,
 }
 
 #[derive(Clone)]
@@ -123,6 +126,8 @@ impl Visual {
             centre: Cell::new(CGPoint::ZERO),
             scale: Cell::new((1.0, 1.0)),
             angle: Cell::new(0.0),
+            children: Default::default(),
+            parent: Default::default(),
         };
         Visual(Rc::new(node))
     }
@@ -140,6 +145,23 @@ impl Visual {
 
     pub fn layer(&self) -> &CALayer {
         &self.0.layer
+    }
+
+    /// Puts a visual on top of everything in this one.
+    pub fn add(&self, child: &Visual) {
+        child.leave();
+        self.layer().addSublayer(child.layer());
+        *child.0.parent.borrow_mut() = self.weak();
+        self.0.children.borrow_mut().push(child.clone());
+    }
+
+    /// Takes this visual out of the tree.
+    pub fn leave(&self) {
+        self.layer().removeFromSuperlayer();
+        let parent = self.0.parent.take().upgrade();
+        if let Some(parent) = parent {
+            parent.children.borrow_mut().retain(|v| !Rc::ptr_eq(&v.0, &self.0));
+        }
     }
 
     pub fn set_size(&self, w: f64, h: f64) {
