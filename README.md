@@ -2,7 +2,15 @@
 <h1 align="center">Orvyn Bar</h1>
 <p align="center">A menu bar for Windows and macOS, with real glass and living light.<br>Native Rust, no browser inside, one small file.</p>
 
-<p align="center"><img src="docs/hero.webp" width="100%" alt="The bar in use: switching apps, opening the control centre, changing between the Frosted, Clear and Obsidian materials, then looking at the graphics card, servers and calendar"></p>
+<p align="center">
+<a href="https://github.com/ZestSlash1/orvyn-bar/releases/latest/download/orvyn-bar.exe"><b>Download for Windows</b></a>
+&nbsp;·&nbsp;
+<a href="https://github.com/ZestSlash1/orvyn-bar/releases/latest/download/Orvyn-Bar-macOS.zip"><b>Download for Mac</b></a>
+&nbsp;·&nbsp;
+<a href="docs/film.mp4">Watch the film, with sound</a>
+</p>
+
+<p align="center"><a href="docs/film.mp4"><img src="docs/film.webp" width="100%" alt="Scenes from the film: the bar, its panels for servers, graphics, network, sound and calendar, and its three finishes"></a></p>
 
 It puts what you keep checking in one line at the top of the screen: the app in front and its menus, what is playing, what
 Claude Code is working on, the apps you use most, your servers, your graphics card, the network, the sound and the time.
@@ -12,7 +20,7 @@ Windows keep clear of it, and it steps aside when something goes full screen.
 
 ### Windows
 
-1. Download `orvyn-bar.exe` from the [latest release](https://github.com/ZestSlash1/orvyn-bar/releases/latest).
+1. Download [`orvyn-bar.exe`](https://github.com/ZestSlash1/orvyn-bar/releases/latest/download/orvyn-bar.exe).
 2. In the folder you saved it to, run:
 
 ```powershell
@@ -22,8 +30,8 @@ Windows keep clear of it, and it steps aside when something goes full screen.
 That copies it to your user folder, starts it with Windows and lists it under **Installed apps**, where you can remove it
 again. It needs no administrator. Without `--install` it simply runs from where it is.
 
-The file isn't signed with a paid certificate, so Windows may warn you the first time. Every release lists its SHA-256, and
-you can check that GitHub built it from this source:
+The file isn't signed with a paid certificate, so Windows may warn you the first time. Every
+[release](https://github.com/ZestSlash1/orvyn-bar/releases/latest) lists its SHA-256, and you can check that GitHub built it from this source:
 
 ```powershell
 gh attestation verify orvyn-bar.exe --repo ZestSlash1/orvyn-bar
@@ -33,10 +41,12 @@ Built and tested on Windows 11. Windows 10 is untested.
 
 ### Mac
 
-One app for Intel and Apple Silicon, from macOS 11 on.
+One app for Intel and Apple Silicon, from macOS 11 on. It is new: so far it has run on GitHub's Macs, with macOS 15 and
+both processors, and not yet on anyone's own. If something is off on yours, please
+[open an issue](https://github.com/ZestSlash1/orvyn-bar/issues).
 
-1. Download `Orvyn-Bar-macOS.zip` from the [latest release](https://github.com/ZestSlash1/orvyn-bar/releases/latest), open
-   it and move **Orvyn Bar** to your Applications folder.
+1. Download [`Orvyn-Bar-macOS.zip`](https://github.com/ZestSlash1/orvyn-bar/releases/latest/download/Orvyn-Bar-macOS.zip), open it and move **Orvyn Bar** to your
+   Applications folder.
 2. Open it. The app isn't signed with a paid certificate, so macOS stops it the first time: go to **System Settings ›
    Privacy & Security** and press **Open Anyway**.
 3. To see the menus of the app in front, click its name on the bar, choose **Show This App's Menus…** and allow Orvyn Bar
@@ -46,6 +56,10 @@ It covers the Mac's own menu bar, and opens when you log in; the control centre 
 bar** to get the Mac's menu bar with all its icons back for a moment.
 
 To remove it, turn off **Open at Login**, quit it from the Orb menu and move the app to the Bin.
+
+## In use
+
+<p align="center"><img src="docs/hero.webp" width="100%" alt="The bar in use: switching apps, opening the control centre, changing between the Frosted, Clear and Obsidian materials, then looking at the graphics card, servers and calendar"></p>
 
 ## Three materials
 
