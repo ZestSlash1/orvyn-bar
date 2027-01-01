@@ -18,7 +18,13 @@ open "$app"
 sleep 12
 [ "$(bars)" = 1 ] && ok "it runs, once, on $(uname -m) with macOS $(sw_vers -productVersion)" || fail "it runs"
 [ -f "$agent" ] && plutil -lint "$agent" > /dev/null && ok "it opens at login" || fail "it opens at login"
-if [ -n "${2:-}" ]; then screencapture -x -m "$2"; fi
+if [ -n "${2:-}" ]; then
+    screencapture -x -m "$2"
+    swift "$(dirname "$0")/keys.swift" "${2%.png}-writing.png"
+    written=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["servers"])' "$HOME/Library/Application Support/Orvyn Bar/config.json")
+    [ "$written" = "[{'name': 'Website', 'host': 'example.com', 'port': 8443, 'url': 'https://example.com:8443/status'}]" ] &&
+        ok "a server written into the settings is in the file" || fail "a server written into the settings is in the file: $written"
+fi
 pid=$(pgrep -f "$program")
 "$program" &
 sleep 2
