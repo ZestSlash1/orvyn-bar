@@ -1,6 +1,8 @@
 //! The demo's own wallpaper on a Mac, and a tour that takes pictures of everything:
 //! `orvyn-bar --demo [folder]`. With a folder it saves its pictures there, and what the program costs by then, and ends;
 //! without one it stays. `--laptop` draws everything as on a display with twice the pixels and a camera housing.
+//! `--wallpaper=<file>` makes the glass from that picture and leaves the desktop alone: the demo's own wallpaper is kept
+//! whole in memory, which would hide what the bar itself uses.
 use super::wallpaper;
 use crate::act::Act;
 use crate::app::Start;
@@ -148,16 +150,12 @@ pub fn menu(path: &[usize]) -> Option<Vec<Part>> {
     })
 }
 
-pub fn start(args: &[String]) -> Option<Start> {
-    let at = args.iter().position(|a| a == "--demo")?;
-    let folder = args.get(at + 1).filter(|a| !a.starts_with("--")).cloned();
-    super::settle(args.iter().find_map(|a| a.strip_prefix("--material=")).unwrap_or("frosted"));
-    let mtm = MainThreadMarker::new()?;
-    NSApplication::sharedApplication(mtm);
+/// Covers the display with the demo's own wallpaper.
+fn hang(mtm: MainThreadMarker, bright: bool) -> Option<Source> {
     let screen = NSScreen::screens(mtm).firstObject()?;
     let (frame, k) = (screen.frame(), screen.backingScaleFactor());
     let (w, h) = ((frame.size.width * k) as usize, (frame.size.height * k) as usize);
-    let pixels = Arc::new(wallpaper(w as i32, h as i32, args.iter().any(|a| a == "--bright")));
+    let pixels = Arc::new(wallpaper(w as i32, h as i32, bright));
 
     let window = unsafe {
         NSWindow::initWithContentRect_styleMask_backing_defer(
@@ -180,10 +178,22 @@ pub fn start(args: &[String]) -> Option<Start> {
     }
     window.orderFrontRegardless();
     std::mem::forget(window);
+    Some(Source::Pixels(pixels, w, h))
+}
+
+pub fn start(args: &[String]) -> Option<Start> {
+    let at = args.iter().position(|a| a == "--demo")?;
+    let folder = args.get(at + 1).filter(|a| !a.starts_with("--")).cloned();
+    super::settle(args.iter().find_map(|a| a.strip_prefix("--material=")).unwrap_or("frosted"));
+    let mtm = MainThreadMarker::new()?;
+    NSApplication::sharedApplication(mtm);
+    let wallpaper = match args.iter().find_map(|a| a.strip_prefix("--wallpaper=")) {
+        Some(file) => Source::File(file.into(), true),
+        None => hang(mtm, args.iter().any(|a| a == "--bright"))?,
+    };
 
     let steps = if folder.is_some() { steps() } else { Vec::new() };
     let ends = folder.is_some();
-    let wallpaper = Source::Pixels(pixels, w, h);
     let laptop = args.iter().any(|a| a == "--laptop");
     Some(Start { demo: Some(Tour { wallpaper, laptop, ends, folder: folder.unwrap_or_default(), steps: steps.into_iter(), picture: "" }) })
 }
