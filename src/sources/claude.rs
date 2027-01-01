@@ -80,7 +80,7 @@ fn sessions(root: &Path, seen: &mut Seen) -> Vec<Agent> {
 }
 
 pub fn watch() {
-    let root = PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join(".claude\\projects");
+    let root = crate::config::home().join(".claude").join("projects");
     super::spawn("claude", move || {
         let mut seen = Seen::new();
         loop {

@@ -3,17 +3,14 @@
 use crate::act::Act;
 use crate::bar::{Id, Panel};
 use crate::config::Light;
-use crate::draw::glass::Kind;
-use crate::draw::rim::{Rim, Shape};
-use crate::draw::{put_on_top, px, v2, v3, Ease, Frame, Gfx, Ink, Layer, Rect};
+use crate::draw::api::{h, ContainerVisual, DesktopWindowTarget, Result, SpriteVisual, HWND};
+use crate::draw::light::Shape;
+use crate::draw::rim::Rim;
+use crate::draw::shapes::Kind;
+use crate::draw::{put_on_top, px, scale, take_off, v2, v3, Ease, Frame, Gfx, Ink, Layer, Plate, Rect};
 use crate::page::Page;
 use crate::theme::{Theme, METER};
 use std::collections::HashMap;
-use windows::core::{h, Result};
-use windows::Win32::Foundation::HWND;
-use windows::UI::Composition::Desktop::DesktopWindowTarget;
-use windows::UI::Composition::{CompositionColorBrush, CompositionRoundedRectangleGeometry, ContainerVisual, SpriteVisual};
-use windows_numerics::Vector3;
 
 const RADIUS: f32 = 18.0;
 /// Between the bar and the panel.
@@ -38,10 +35,7 @@ struct Dress {
     k: f32,
     root: ContainerVisual,
     rim: Rim,
-    plate: SpriteVisual,
-    plate_ink: CompositionColorBrush,
-    plate_shape: CompositionRoundedRectangleGeometry,
-    plate_frame: Frame,
+    plate: Plate,
     gauges: ContainerVisual,
     pages: ContainerVisual,
     scroller: ContainerVisual,
@@ -89,6 +83,7 @@ impl Sheet {
         })
     }
 
+    #[cfg(windows)]
     pub fn is_lit(&self) -> bool {
         self.open.is_some() && self.dress.as_ref().is_some_and(|d| d.rim.is_lit())
     }
@@ -107,39 +102,22 @@ impl Sheet {
         g.round(&inner, &self.frame, px(RADIUS - 1.0, k))?;
         put_on_top(&root, &inner)?;
 
-        let plate_ink = g.colour(Ink::WHITE.a(0.11))?;
-        let plate = g.sprite(&plate_ink)?;
-        let plate_frame = g.frame(10.0, 10.0)?;
-        g.fill(&plate, &plate_frame, 0.0)?;
-        let plate_shape = g.c.CreateRoundedRectangleGeometry()?;
-        g.bind(&plate_shape, h!("Size"), "f.size", &[(h!("f"), &|| windows::core::Interface::cast(&plate_frame.set))])?;
-        plate.SetClip(&g.c.CreateGeometricClipWithGeometry(&plate_shape)?)?;
-        plate.SetOpacity(0.0)?;
+        let plate = g.plate_of(Ink::WHITE.a(0.11))?;
+        plate.visual.SetOpacity(0.0)?;
 
         let (pages, scroller, gauges) = (g.group()?, g.group()?, g.group()?);
-        scroller.SetClip(&g.c.CreateInsetClip()?)?;
+        g.clip(&scroller)?;
         let thumb = g.sprite(&g.colour(Ink::WHITE.a(0.34))?)?;
         thumb.SetOpacity(0.0)?;
-        for v in [&plate as &dyn Visualish, &pages, &scroller, &gauges, &thumb] {
-            inner.Children()?.InsertAtTop(&v.visual()?)?;
+        put_on_top(&inner, &plate.visual)?;
+        for v in [&pages, &scroller, &gauges] {
+            put_on_top(&inner, v)?;
         }
+        put_on_top(&inner, &thumb)?;
         put_on_top(&self.stage, &root)?;
         let lit = self.open.is_some() && !self.closing;
         rim.light(g, &self.frame, lit, theme.light, false)?;
-        if let Some(old) = self.dress.replace(Dress {
-            theme,
-            k,
-            root: root.clone(),
-            rim,
-            plate,
-            plate_ink,
-            plate_shape,
-            plate_frame,
-            gauges,
-            pages,
-            scroller,
-            thumb,
-        }) {
+        if let Some(old) = self.dress.replace(Dress { theme, k, root: root.clone(), rim, plate, gauges, pages, scroller, thumb }) {
             // The new material fades in over the old one, which then leaves.
             g.scalar(&root, h!("Opacity"), Some(0.0), 1.0, 260, 0, Ease::Out)?;
             g.scalar(&old.root, h!("Opacity"), Some(1.0), 0.0, 260, 140, Ease::Out)?;
@@ -167,12 +145,11 @@ impl Sheet {
         if morph {
             g.vector3(&self.stage, h!("Offset"), None, to, 400, 0, Ease::Out)?;
         } else {
-            let one = Vector3 { X: 1.0, Y: 1.0, Z: 1.0 };
             self.stage.StopAnimation(h!("Offset"))?;
             self.stage.SetOffset(to)?;
             // It grows out of the thing that was pressed.
             self.stage.SetCenterPoint(v3(px(middle - x, k), px(-GAP, k)))?;
-            g.vector3(&self.stage, h!("Scale"), Some(Vector3 { X: 0.93, Y: 0.93, Z: 1.0 }), one, 380, 0, Ease::Spring)?;
+            g.vector3(&self.stage, h!("Scale"), Some(scale(0.93)), scale(1.0), 380, 0, Ease::Spring)?;
             g.scalar(&self.stage, h!("Opacity"), Some(0.0), 1.0, 150, 0, Ease::Out)?;
         }
         if let Some(d) = &self.dress {
@@ -294,7 +271,7 @@ impl Sheet {
             return Ok(());
         }
         self.closing = true;
-        g.vector3(&self.stage, h!("Scale"), None, Vector3 { X: 0.97, Y: 0.97, Z: 1.0 }, 140, 0, Ease::In)?;
+        g.vector3(&self.stage, h!("Scale"), None, scale(0.97), 140, 0, Ease::In)?;
         g.scalar(&self.stage, h!("Opacity"), None, 0.0, 130, 0, Ease::In)
     }
 
@@ -303,11 +280,11 @@ impl Sheet {
             d.rim.light(g, &self.frame, false, Light::Off, false)?;
             for (layer, parent) in [(self.layer.take(), &d.pages), (self.scroll_layer.take(), &d.scroller)] {
                 if let Some(old) = layer {
-                    parent.Children()?.Remove(&old.visual)?;
+                    take_off(parent, &old.visual)?;
                 }
             }
             for (_, gauge) in self.gauges.drain() {
-                d.gauges.Children()?.Remove(&gauge.root)?;
+                take_off(&d.gauges, &gauge.root)?;
             }
         }
         (self.page, self.open, self.closing, self.selected) = (None, None, false, None);
@@ -351,30 +328,30 @@ impl Sheet {
         let was = std::mem::replace(&mut self.selected, i);
         let Some(hit) = i.and_then(|i| self.page.as_ref()?.hits.get(i)).filter(|h| h.act != Act::Volume) else {
             self.selected = i.filter(|_| self.page.is_some());
-            return g.fade(&d.plate, 0.0, 120);
+            return g.fade(&d.plate.visual, 0.0, 120);
         };
         let y = hit.r.y - if hit.scrolls { self.scroll } else { 0.0 };
         let (to, w, h) = (v3(px(hit.r.x, d.k), px(y, d.k)), px(hit.r.w, d.k), px(hit.r.h, d.k));
-        d.plate_shape.SetCornerRadius(v2(px(hit.radius, d.k), px(hit.radius, d.k)))?;
+        d.plate.round(px(hit.radius, d.k))?;
         // Short steps glide. Long ones would sweep across the panel, so they jump.
         let page_hits = self.page.as_ref().map(|p| &p.hits);
         let near = was
             .and_then(|w| page_hits?.get(w))
             .is_some_and(|o| (o.r.y - hit.r.y).abs() < 64.0 && (o.r.w - hit.r.w).abs() < 60.0 && o.scrolls == hit.scrolls);
         let ms = if near && was != i { 170 } else { 0 };
-        d.plate_frame.resize(g, w, h, ms, Ease::Out)?;
+        d.plate.frame.resize(g, w, h, ms, Ease::Out)?;
         if ms > 0 {
-            g.vector3(&d.plate, h!("Offset"), None, to, ms, 0, Ease::Out)?;
+            g.vector3(&d.plate.visual, h!("Offset"), None, to, ms, 0, Ease::Out)?;
         } else {
-            d.plate.StopAnimation(h!("Offset"))?;
-            d.plate.SetOffset(to)?;
+            d.plate.visual.StopAnimation(h!("Offset"))?;
+            d.plate.visual.SetOffset(to)?;
         }
-        g.fade(&d.plate, 1.0, 80)
+        g.fade(&d.plate.visual, 1.0, 80)
     }
 
     pub fn pressed(&self, down: bool) -> Result<()> {
         match &self.dress {
-            Some(d) => d.plate_ink.SetColor(Ink::WHITE.a(if down { 0.2 } else { 0.11 }).color()),
+            Some(d) => d.plate.colour(Ink::WHITE.a(if down { 0.2 } else { 0.11 })),
             None => Ok(()),
         }
     }
@@ -433,19 +410,5 @@ impl Sheet {
     pub fn along_volume(&self, x: f32) -> Option<f32> {
         let r = self.page.as_ref()?.hits.iter().find(|h| h.act == Act::Volume)?.r;
         Some(((x - self.x - r.x) / r.w).clamp(0.0, 1.0))
-    }
-}
-
-trait Visualish {
-    fn visual(&self) -> Result<windows::UI::Composition::Visual>;
-}
-impl Visualish for ContainerVisual {
-    fn visual(&self) -> Result<windows::UI::Composition::Visual> {
-        windows::core::Interface::cast(self)
-    }
-}
-impl Visualish for SpriteVisual {
-    fn visual(&self) -> Result<windows::UI::Composition::Visual> {
-        windows::core::Interface::cast(self)
     }
 }

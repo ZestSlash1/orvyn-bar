@@ -1,14 +1,14 @@
 //! The loop, and everything between what a person does and what the bar shows.
 use crate::act::{Act, Power, WindowAct};
-use crate::bar::{Bar, Desk, Id, Panel, HEIGHT, SPILL};
+use crate::bar::{Bar, Desk, Id, Panel, Strip, HEIGHT, SPILL};
 use crate::config::{self, Config, Light, Material};
 use crate::draw::Gfx;
 use crate::panels::{self, Local};
 use crate::sheet::{Open, Sheet};
 use crate::sources::{self, homelab, sound, Controls};
-use crate::state::{self, Topic, WM_CHANGED};
+use crate::state::{self, Topic};
 use crate::theme::Theme;
-use crate::window::{self, Display, Kind, Message, Waiter, WM_BEHIND, WM_DEMO, WM_FRONT};
+use crate::window::{self, Display, Kind, Message, Waiter, WM_BEHIND, WM_CHANGED, WM_DEMO, WM_FRONT};
 use crate::{appbar, apps, format, image, setup};
 use serde_json::json;
 use std::time::{Duration, Instant, SystemTime};
@@ -146,7 +146,7 @@ impl App {
     pub fn new(start: Start) -> Result<App> {
         let g = Gfx::new()?;
         let main = window::create(Kind::Main, if start.demo.is_some() { "Orvyn Bar demo" } else { "Orvyn Bar" }, RECT::default())?;
-        state::set_main_window(main);
+        window::set_main(main);
         let sheet = Sheet::new(&g, window::create(Kind::Sheet, "Orvyn Bar panel", RECT::default())?)?;
         let (glass, moves) = look_at_effects();
         g.still.set(!moves);
@@ -254,7 +254,7 @@ impl App {
             let view = RECT { bottom: strip.bottom + (SPILL * d.k).round() as i32, ..s };
             let (input, shown) =
                 (window::create(Kind::Strip, "Orvyn Bar strip", strip)?, window::create(Kind::View, "Orvyn Bar light", view)?);
-            self.bars.push(Bar::new(&self.g, input, shown, s, d.k, i)?);
+            self.bars.push(Bar::new(&self.g, input, shown, s, Strip { tall: HEIGHT, notch: None }, d.k, i)?);
             if self.demo.is_none() {
                 appbar::reserve(input, s, strip.bottom - s.top);
             }

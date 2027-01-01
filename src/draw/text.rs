@@ -1,30 +1,11 @@
 //! Text: two typefaces carried inside the program, with Windows' fonts for every other script.
+pub use super::letters::Style;
 use super::{Gfx, Ink};
 use windows::core::{w, Interface, Result, PCWSTR};
 use windows::Win32::Graphics::DirectWrite::*;
 
 static GEIST: &[u8] = include_bytes!("../../assets/fonts/Geist.ttf");
 static MONO: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono.ttf");
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct Style {
-    /// Tenths of a logical pixel, so a style can be a map key.
-    size: u16,
-    weight: u16,
-    mono: bool,
-}
-
-impl Style {
-    pub const fn new(size: u16, weight: u16) -> Style {
-        Style { size, weight, mono: false }
-    }
-    pub const fn mono(size: u16) -> Style {
-        Style { size, weight: 450, mono: true }
-    }
-    pub fn size(&self) -> f32 {
-        self.size as f32 / 10.0
-    }
-}
 
 /// One line, measured and ready to paint.
 pub struct Text {

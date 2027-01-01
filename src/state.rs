@@ -1,12 +1,8 @@
 //! What the bar knows about the machine. Worker threads write it, the window thread reads it.
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
-/// Posted to the main window when a worker changed something; `take_changes` says what.
-pub const WM_CHANGED: u32 = WM_APP + 1;
 /// How many one-second readings the graphs keep.
 pub const HISTORY: usize = 60;
 
@@ -121,8 +117,16 @@ pub struct System {
     pub ram: u64,
     pub ram_total: u64,
     pub gpu: Option<Gpu>,
-    /// Minutes since Windows started.
+    /// Minutes since the computer started.
     pub uptime: u64,
+}
+
+impl System {
+    /// A graphics card with memory of its own. The graphics in a Mac's chip share the computer's memory instead, so
+    /// there is nothing to say about theirs.
+    pub fn card(&self) -> Option<&Gpu> {
+        self.gpu.as_ref().filter(|g| g.total > 0)
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -153,6 +157,8 @@ pub struct Battery {
 pub struct State {
     /// Executable name and display name of the app in front.
     pub app: (String, String),
+    /// The titles of that app's own menus. Empty where apps do not share them, as on Windows.
+    pub menus: Vec<String>,
     pub agents: Vec<Agent>,
     pub media: Option<Media>,
     pub docker: Docker,
@@ -195,12 +201,7 @@ impl State {
     }
 }
 
-static MAIN: AtomicIsize = AtomicIsize::new(0);
 static CHANGED: AtomicU32 = AtomicU32::new(0);
-
-pub fn set_main_window(hwnd: HWND) {
-    MAIN.store(hwnd.0 as isize, SeqCst);
-}
 
 pub fn read() -> MutexGuard<'static, State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
@@ -211,12 +212,7 @@ pub fn read() -> MutexGuard<'static, State> {
 /// Tells the window thread that `topic` changed. Several changes before it looks count as one.
 pub fn announce(topic: Topic) {
     if CHANGED.fetch_or(topic as u32, SeqCst) == 0 {
-        let main = HWND(MAIN.load(SeqCst) as *mut _);
-        if !main.is_invalid() {
-            unsafe {
-                let _ = PostMessageW(Some(main), WM_CHANGED, WPARAM(0), LPARAM(0));
-            }
-        }
+        crate::window::wake();
     }
 }
 

@@ -10,7 +10,19 @@ permissions:
   attestations: write
 
 jobs:
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
+      - run: bash packaging/mac/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: target/mac/Orvyn-Bar-macOS.zip
+
   release:
+    needs: mac
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,14 +33,21 @@ jobs:
           if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Cargo.toml says $version" }
       - run: cargo test --locked
       - run: cargo build --locked --release
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac
+          path: target/release
       - uses: actions/attest-build-provenance@v2
         with:
-          subject-path: target/release/orvyn-bar.exe
+          subject-path: |
+            target/release/orvyn-bar.exe
+            target/release/Orvyn-Bar-macOS.zip
       - name: Publish
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $hash = (Get-FileHash target/release/orvyn-bar.exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  orvyn-bar.exe" | Set-Content SHA256SUMS.txt
-          gh release create $env:GITHUB_REF_NAME target/release/orvyn-bar.exe SHA256SUMS.txt --title "Orvyn Bar $env:GITHUB_REF_NAME" --generate-notes
+          $files = "orvyn-bar.exe", "Orvyn-Bar-macOS.zip"
+          Set-Location target/release
+          $files | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $_" } | Set-Content SHA256SUMS.txt
+          gh release create $env:GITHUB_REF_NAME $files SHA256SUMS.txt --title "Orvyn Bar $env:GITHUB_REF_NAME" --generate-notes

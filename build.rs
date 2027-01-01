@@ -1,4 +1,8 @@
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
     println!("cargo:rerun-if-changed=assets/orvyn.ico");
     println!("cargo:rerun-if-changed=assets/orvyn.manifest");
     let mut resource = winresource::WindowsResource::new();

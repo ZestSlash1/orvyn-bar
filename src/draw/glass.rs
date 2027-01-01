@@ -1,22 +1,10 @@
 //! The three materials: Obsidian (solid), Frosted (deep blur) and Clear (almost nothing).
+use super::shapes::{self, outside, Kind, SHADOW};
 use super::{put_on_top, px, v2, Frame, Gfx, Ink};
 use crate::config::Material;
 use crate::theme::Theme;
 use windows::core::Result;
 use windows::UI::Composition::{ContainerVisual, SpriteVisual};
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind {
-    Bar,
-    Card,
-    Pill,
-}
-
-/// How far a point is outside a rounded rectangle. Negative inside.
-pub fn outside(x: f32, y: f32, w: f32, h: f32, r: f32) -> f32 {
-    let (qx, qy) = ((x - w / 2.0).abs() - w / 2.0 + r, (y - h / 2.0).abs() - h / 2.0 + r);
-    qx.max(qy).min(0.0) + qx.max(0.0).hypot(qy.max(0.0)) - r
-}
 
 impl Gfx {
     fn stack(&self, root: &ContainerVisual, frame: &Frame, v: SpriteVisual) -> Result<()> {
@@ -26,13 +14,7 @@ impl Gfx {
 
     /// Fine grain. It keeps a large blur from showing bands, and is what makes glass look frosted.
     fn grain(&self, strength: f32) -> Result<SpriteVisual> {
-        let noise = |x: f32, y: f32| {
-            // A cheap hash: the same grain every time, and no table to carry.
-            let mut n = (x as u32).wrapping_mul(374_761_393).wrapping_add((y as u32).wrapping_mul(668_265_263));
-            n = (n ^ n >> 13).wrapping_mul(1_274_126_177);
-            ((n ^ n >> 16) & 255) as f32 / 255.0
-        };
-        let tile = self.again(&self.picture("grain", 96, 96, |x, y| [noise(x, y); 4])?)?;
+        let tile = self.again(&self.picture("grain", 96, 96, |x, y| [shapes::grain(x, y); 4])?)?;
         tile.SetStretch(windows::UI::Composition::CompositionStretch::None)?;
         tile.SetHorizontalAlignmentRatio(0.0)?;
         tile.SetVerticalAlignmentRatio(0.0)?;
@@ -46,13 +28,8 @@ impl Gfx {
         let corner = px(radius, k) + 2.0;
         let n = corner * 2.0 + 1.0;
         let key = format!("line {radius} {k} {top} {bottom}");
-        let line = self.picture(&key, n as i32, n as i32, |x, y| {
-            let d = outside(x, y, n, n, px(radius, k));
-            let on = (k.max(1.0) + 0.5 + d).clamp(0.0, 1.0) * (0.5 - d).clamp(0.0, 1.0);
-            let height = y / n;
-            let a = if height < 0.5 { top + (side - top) * height * 2.0 } else { side + (bottom - side) * (height - 0.5) * 2.0 };
-            [on * a; 4]
-        })?;
+        let lit = (top, side, bottom);
+        let line = self.picture(&key, n as i32, n as i32, |x, y| [shapes::rim_line(x, y, n, px(radius, k), k, lit); 4])?;
         self.sprite(&self.nine(&line, corner)?)
     }
 
@@ -134,22 +111,14 @@ impl Gfx {
 
     /// The shadow around a card, empty inside so it cannot darken the glass.
     pub fn shadow(&self, frame: &Frame, radius: f32, k: f32) -> Result<SpriteVisual> {
-        let (pad, drop) = (64.0, 16.0);
-        let corner = pad + radius + 26.0;
+        let corner = SHADOW + radius + 26.0;
         let n = corner * 2.0 + 1.0;
-        let picture = self.picture(&format!("shadow {radius}"), n as i32, n as i32, |x, y| {
-            let (w, r) = (n - pad * 2.0, radius);
-            if outside(x - pad, y - pad, w, w, r) < 0.0 {
-                return [0.0; 4];
-            }
-            let far = |lower: f32, blur: f32| (1.0 - (outside(x - pad, y - pad - lower, w, w, r) + blur * 0.35) / blur).clamp(0.0, 1.0);
-            let a = 0.42 * far(drop, 44.0).powi(3) + 0.26 * far(4.0, 14.0).powi(2);
-            [0.0, 0.0, 0.0, a]
-        })?;
+        let picture =
+            self.picture(&format!("shadow {radius}"), n as i32, n as i32, |x, y| [0.0, 0.0, 0.0, shapes::shadow(x, y, n, radius)])?;
         let nine = self.nine(&picture, corner)?;
         nine.SetInsetScales(k)?;
         let v = self.sprite(&nine)?;
-        self.fill(&v, frame, pad * k)?;
+        self.fill(&v, frame, SHADOW * k)?;
         Ok(v)
     }
 
@@ -163,18 +132,5 @@ impl Gfx {
         let v = self.sprite(&self.nine(&shape, corner)?)?;
         self.fill(&v, frame, 0.0)?;
         Ok(v)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::outside;
-
-    #[test]
-    fn distance_to_a_rounded_rectangle() {
-        assert_eq!(outside(50.0, 50.0, 100.0, 100.0, 10.0), -50.0);
-        assert_eq!(outside(110.0, 50.0, 100.0, 100.0, 10.0), 10.0);
-        // The very corner is cut away.
-        assert!(outside(0.0, 0.0, 100.0, 100.0, 10.0) > 4.0);
     }
 }

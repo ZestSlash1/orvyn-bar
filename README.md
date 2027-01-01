@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/orb.png" width="112" alt=""></p>
 <h1 align="center">Orvyn Bar</h1>
-<p align="center">A menu bar for Windows, with real glass and living light.<br>Native Rust, no browser inside, one small file.</p>
+<p align="center">A menu bar for Windows and macOS, with real glass and living light.<br>Native Rust, no browser inside, one small file.</p>
 
 <p align="center"><img src="docs/hero.webp" width="100%" alt="The bar in use: switching apps, opening the control centre, changing between the Frosted, Clear and Obsidian materials, then looking at the graphics card, servers and calendar"></p>
 
@@ -9,6 +9,8 @@ Claude Code is working on, the apps you use most, your servers, your graphics ca
 Windows keep clear of it, and it steps aside when something goes full screen.
 
 ## Get it
+
+### Windows
 
 1. Download `orvyn-bar.exe` from the [latest release](https://github.com/ZestSlash1/orvyn-bar/releases/latest).
 2. In the folder you saved it to, run:
@@ -29,6 +31,22 @@ gh attestation verify orvyn-bar.exe --repo ZestSlash1/orvyn-bar
 
 Built and tested on Windows 11. Windows 10 is untested.
 
+### Mac
+
+One app for Intel and Apple Silicon, from macOS 11 on.
+
+1. Download `Orvyn-Bar-macOS.zip` from the [latest release](https://github.com/ZestSlash1/orvyn-bar/releases/latest), open
+   it and move **Orvyn Bar** to your Applications folder.
+2. Open it. The app isn't signed with a paid certificate, so macOS stops it the first time: go to **System Settings ›
+   Privacy & Security** and press **Open Anyway**.
+3. To see the menus of the app in front, click its name on the bar, choose **Show This App's Menus…** and allow Orvyn Bar
+   under **Accessibility**. Without that, everything else still works.
+
+It covers the Mac's own menu bar, and opens when you log in; the control centre has a switch for that. **Right-click the
+bar** to get the Mac's menu bar with all its icons back for a moment.
+
+To remove it, turn off **Open at Login**, quit it from the Orb menu and move the app to the Bin.
+
 ## Three materials
 
 <p align="center"><img src="docs/materials.png" width="100%" alt="The control centre in Obsidian, Frosted and Clear"></p>
@@ -43,12 +61,14 @@ Switch in the control centre. The light has three settings too: full, soft and o
 
 <p align="center"><img src="docs/panels.png" width="100%" alt="The compute, sound and calendar panels"></p>
 
-- **The app in front**, with menus that press that app's own shortcuts. Browsers, terminals, editors and File Explorer
-  have their own sets, and [you can add more](docs/settings.md#menus).
+- **The app in front**, with its menus. On a Mac they are the app's real ones. On Windows they press that app's own
+  shortcuts: browsers, terminals, editors and File Explorer have their own sets, and
+  [you can add more](docs/settings.md#menus).
 - **The pill in the middle** shows what matters now: a server that stopped answering, then Claude Code at work, then music.
-- **Your apps.** On the first start it picks the six you use most, from a count Windows already keeps.
-- **Compute:** processor, memory and graphics card. It uses Windows' own figures, so no vendor software is needed; tested on
-  NVIDIA.
+- **Your apps.** On the first start it picks the six you use most, from a count Windows already keeps. On a Mac it takes the
+  first six in your Dock.
+- **Compute:** processor, memory and graphics card. It uses the system's own figures, so no vendor software is needed;
+  tested on NVIDIA.
 - **Servers:** the machines you list, Docker containers and Tailscale devices.
 - **Sound, network, battery and calendar**, each a click away. Scroll on the speaker to change the volume.
 
@@ -65,14 +85,17 @@ Once a panel is open, move along the bar to look through the others, or use the 
 Measured on one PC: Windows 11, two 1080p displays, the main one at 239 Hz. The Windows compositor draws the glass and the
 light, so part of the cost shows up under Desktop Window Manager.
 
+The Mac version is built the same way, on Core Animation. Its light stands still in Low Power Mode, and when you ask macOS
+for less motion.
+
 The first version of this bar was a web page in a WebView2 window. It used 386 to 464 MB. This one paints each picture once
 with Direct2D, and Windows' own compositor moves, blurs and lights it.
 
 ## Private by default
 
 No account, no telemetry, no update check. The bar connects only to the servers you list in its settings. Everything else
-stays on your PC: it reads Windows' own usage count, the sessions Claude Code saves in your user folder, and the local
-pipes of Docker and Tailscale.
+stays on your computer: it reads Windows' own usage count or the apps in your Dock, the sessions Claude Code saves in your
+user folder, and the local connections of Docker and Tailscale.
 
 ## Settings
 
@@ -80,7 +103,7 @@ One file, which the bar reads again as soon as you save it: [docs/settings.md](d
 
 ## Build it
 
-```powershell
+```sh
 git clone https://github.com/ZestSlash1/orvyn-bar
 cd orvyn-bar
 cargo run --release

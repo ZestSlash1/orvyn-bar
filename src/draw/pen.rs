@@ -1,5 +1,5 @@
 //! What a picture is painted with. All positions are logical pixels.
-use super::Text;
+use super::{Ink, Rect, Text};
 use windows::core::{Interface, Result};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -7,67 +7,17 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows_numerics::{Matrix3x2, Vector2};
 
-/// A colour, not premultiplied.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Ink {
-    pub r: f32,
-    pub g: f32,
-    pub b: f32,
-    pub a: f32,
-}
-
 impl Ink {
-    pub const WHITE: Ink = Ink::hex(0xFFFFFF);
-    pub const BLACK: Ink = Ink::hex(0x000000);
-    pub const CLEAR: Ink = Ink { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
-
-    pub const fn hex(v: u32) -> Ink {
-        Ink { r: (v >> 16 & 255) as f32 / 255.0, g: (v >> 8 & 255) as f32 / 255.0, b: (v & 255) as f32 / 255.0, a: 1.0 }
-    }
-    pub const fn a(self, a: f32) -> Ink {
-        Ink { a, ..self }
-    }
-    pub fn dim(self, by: f32) -> Ink {
-        Ink { a: self.a * by, ..self }
-    }
     pub fn color(self) -> windows::UI::Color {
         let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         windows::UI::Color { A: byte(self.a), R: byte(self.r), G: byte(self.g), B: byte(self.b) }
-    }
-    /// Premultiplied BGRA, for `Gfx::picture`.
-    pub fn bgra(self) -> [f32; 4] {
-        [self.b * self.a, self.g * self.a, self.r * self.a, self.a]
-    }
-    pub fn css(self) -> String {
-        let c = self.color();
-        format!("#{:02x}{:02x}{:02x}", c.R, c.G, c.B)
     }
     fn d2d(self) -> D2D1_COLOR_F {
         D2D1_COLOR_F { r: self.r, g: self.g, b: self.b, a: self.a }
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub struct Rect {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-}
-
 impl Rect {
-    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Rect {
-        Rect { x, y, w, h }
-    }
-    pub fn has(&self, x: f32, y: f32) -> bool {
-        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
-    }
-    pub fn inset(self, by: f32) -> Rect {
-        Rect { x: self.x + by, y: self.y + by, w: self.w - by * 2.0, h: self.h - by * 2.0 }
-    }
-    pub fn middle(&self) -> f32 {
-        self.y + self.h / 2.0
-    }
     fn round(self, r: f32) -> D2D1_ROUNDED_RECT {
         D2D1_ROUNDED_RECT { rect: self.into(), radiusX: r, radiusY: r }
     }
@@ -80,13 +30,23 @@ impl From<Rect> for D2D_RECT_F {
 }
 
 pub struct Pen {
-    pub dc: ID2D1DeviceContext,
-    pub base: Matrix3x2,
-    pub k: f32,
+    pub(super) dc: ID2D1DeviceContext,
+    pub(super) base: Matrix3x2,
+    pub(super) k: f32,
 }
 
 // Painting failures are not worth stopping for: the next change paints again. So these return nothing.
 impl Pen {
+    /// Paints with everything moved to (`x`, `y`).
+    pub fn at(&self, x: f32, y: f32, f: impl FnOnce(&Pen)) {
+        let base = Matrix3x2 { M31: self.base.M31 + x * self.k, M32: self.base.M32 + y * self.k, ..self.base };
+        unsafe {
+            self.dc.SetTransform(&base);
+            f(&Pen { dc: self.dc.clone(), base, k: self.k });
+            self.dc.SetTransform(&self.base);
+        }
+    }
+
     fn solid(&self, ink: Ink) -> ID2D1SolidColorBrush {
         unsafe { self.dc.CreateSolidColorBrush(&ink.d2d(), None).expect("a solid brush") }
     }

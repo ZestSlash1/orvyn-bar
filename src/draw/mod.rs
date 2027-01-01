@@ -6,11 +6,28 @@ pub mod effect;
 pub mod glass;
 pub mod icon;
 pub mod ignite;
+pub mod ink;
+pub mod letters;
+pub mod light;
 pub mod pen;
 pub mod rim;
+pub mod shapes;
+// Only the Mac draws with it, but this way it is tried against every glyph on Windows too.
+#[cfg(test)]
+#[path = "../mac/draw/svg.rs"]
+mod svg;
 pub mod text;
 
-pub use pen::{Ink, Pen, Rect};
+/// The names that `bar`, `sheet` and `panels` need from the system. The macOS version has the same ones.
+pub mod api {
+    pub use windows::core::{h, Result};
+    pub use windows::Win32::Foundation::{HWND, RECT, SYSTEMTIME};
+    pub use windows::UI::Composition::Desktop::DesktopWindowTarget;
+    pub use windows::UI::Composition::{ContainerVisual, SpriteVisual};
+}
+
+pub use ink::{Ink, Rect};
+pub use pen::Pen;
 pub use text::{Style, Text};
 
 use std::cell::{Cell, RefCell};
@@ -93,6 +110,11 @@ pub fn v2(x: f32, y: f32) -> Vector2 {
 
 pub fn v3(x: f32, y: f32) -> Vector3 {
     Vector3 { X: x, Y: y, Z: 0.0 }
+}
+
+/// The same factor in both directions.
+pub fn scale(by: f32) -> Vector3 {
+    Vector3 { X: by, Y: by, Z: 1.0 }
 }
 
 fn span(ms: u32) -> TimeSpan {
@@ -321,6 +343,15 @@ impl Gfx {
         self.begin(what, property, &a.cast()?, ms, delay)
     }
 
+    /// Takes a number through several values. Each is a share of the time and what it is then.
+    pub fn keys(&self, what: &impl Interface, property: &HSTRING, all: &[(f32, f32)], ms: u32, delay: u32) -> Result<()> {
+        let a = self.c.CreateScalarKeyFrameAnimation()?;
+        for (at, value) in all {
+            a.InsertKeyFrame(*at, *value)?;
+        }
+        self.begin(what, property, &a.cast()?, ms, delay)
+    }
+
     pub fn fade(&self, what: &impl Interface, to: f32, ms: u32) -> Result<()> {
         self.scalar(what, h!("Opacity"), None, to, ms, 0, Ease::Out)
     }
@@ -381,6 +412,31 @@ impl Gfx {
         self.bind(what, property, formula, &[(h!("c"), &|| self.clock.cast())])
     }
 
+    /// Turns with the clock, by so many radians a second.
+    pub fn turn(&self, what: &impl Interface, speed: f32) -> Result<()> {
+        self.tick(what, h!("RotationAngle"), &format!("c.t * {speed:.4}"))
+    }
+
+    /// Rises and falls with the clock, like a bar that follows music.
+    pub fn sway(&self, what: &impl Interface, speed: f32) -> Result<()> {
+        self.tick(what, h!("Scale.Y"), &format!("0.6 + 0.24 * Sin(c.t * {speed:.1}) + 0.14 * Sin(c.t * 11.3 + {speed:.1})"))
+    }
+
+    /// Cuts off whatever reaches beyond the visual's own size.
+    pub fn clip(&self, what: &impl Interface) -> Result<()> {
+        what.cast::<Visual>()?.SetClip(&self.c.CreateInsetClip()?)
+    }
+
+    /// A rounded highlight of one colour, whose size, corners and colour can all change.
+    pub fn plate_of(&self, ink: Ink) -> Result<Plate> {
+        let ink = self.colour(ink)?;
+        let (visual, frame, shape) = (self.sprite(&ink)?, self.frame(10.0, 10.0)?, self.c.CreateRoundedRectangleGeometry()?);
+        self.fill(&visual, &frame, 0.0)?;
+        self.bind(&shape, h!("Size"), "f.size", &[(h!("f"), &|| frame.set.cast())])?;
+        visual.SetClip(&self.c.CreateGeometricClipWithGeometry(&shape)?)?;
+        Ok(Plate { visual, frame, ink, shape })
+    }
+
     /// A size that several visuals share, so a card, its light and its clip always agree while it changes.
     pub fn frame(&self, w: f32, h: f32) -> Result<Frame> {
         let set = self.c.CreatePropertySet()?;
@@ -401,6 +457,23 @@ impl Gfx {
     pub fn fill(&self, what: &impl Interface, frame: &Frame, more: f32) -> Result<()> {
         what.cast::<Visual>()?.SetOffset(v3(-more, -more))?;
         self.bind(what, h!("Size"), &format!("f.size + Vector2({0:.1}, {0:.1})", more * 2.0), &[(h!("f"), &|| frame.set.cast())])
+    }
+}
+
+pub struct Plate {
+    pub visual: SpriteVisual,
+    pub frame: Frame,
+    ink: CompositionColorBrush,
+    shape: CompositionRoundedRectangleGeometry,
+}
+
+impl Plate {
+    pub fn colour(&self, ink: Ink) -> Result<()> {
+        self.ink.SetColor(ink.color())
+    }
+
+    pub fn round(&self, radius: f32) -> Result<()> {
+        self.shape.SetCornerRadius(v2(radius, radius))
     }
 }
 
@@ -427,6 +500,10 @@ impl Frame {
 
 pub fn put_on_top(parent: &ContainerVisual, child: &impl Interface) -> Result<()> {
     parent.Children()?.InsertAtTop(&child.cast::<Visual>()?)
+}
+
+pub fn take_off(parent: &ContainerVisual, child: &impl Interface) -> Result<()> {
+    parent.Children()?.Remove(&child.cast::<Visual>()?)
 }
 
 /// The compositor needs a dispatcher queue on its thread. Keep the returned value for as long as it is used.

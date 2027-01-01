@@ -1,7 +1,7 @@
 //! Settings, kept in one file a person can read and edit.
 //!
-//! `config.json` beside the program wins, which makes a portable copy. Otherwise it is
-//! `%APPDATA%\Orvyn Bar\config.json`, written on the first start.
+//! `config.json` beside the program wins, which makes a portable copy. Otherwise it is in
+//! `%APPDATA%\Orvyn Bar`, or in `~/Library/Application Support/Orvyn Bar` on a Mac, written on the first start.
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -33,7 +33,7 @@ impl Light {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct AppEntry {
     pub name: String,
-    /// Executable name in lower case, or the start of a Store package's folder name.
+    /// Executable name in lower case, or the start of a Store package's folder name. On a Mac, the bundle identifier.
     pub exe: String,
     pub launch: String,
     pub args: String,
@@ -122,7 +122,17 @@ pub fn folder() -> PathBuf {
     if beside.join("config.json").is_file() {
         return beside;
     }
-    PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("Orvyn Bar")
+    let own = if cfg!(windows) {
+        PathBuf::from(std::env::var("APPDATA").unwrap_or_default())
+    } else {
+        home().join("Library/Application Support")
+    };
+    own.join("Orvyn Bar")
+}
+
+/// The person's own folder.
+pub fn home() -> PathBuf {
+    PathBuf::from(std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default())
 }
 
 pub fn file() -> PathBuf {
@@ -196,8 +206,11 @@ pub fn reload() {
     *store().lock().unwrap_or_else(|e| e.into_inner()) = fresh;
 }
 
-/// Expands `%NAME%`, so paths work without spelling out a user folder.
+/// Expands `%NAME%`, and a `~` at the start on a Mac, so paths work without spelling out a user folder.
 pub fn expand(text: &str) -> String {
+    if let (false, Some(rest)) = (cfg!(windows), text.strip_prefix("~/")) {
+        return home().join(rest).display().to_string();
+    }
     let mut out = String::new();
     let mut parts = text.split('%');
     out.push_str(parts.next().unwrap_or(""));
@@ -257,7 +270,13 @@ mod tests {
         }
         let keys = guide.split("Shortcuts are joined with `+`:").nth(1).and_then(|s| s.split("Four entries").next()).unwrap();
         for key in keys.split('`').skip(1).step_by(2) {
-            assert!(crate::apps::parse_combo(key).is_some(), "{key}");
+            // A Mac has no keys beyond F20.
+            if cfg!(target_os = "macos") && key == "f24" {
+                continue;
+            }
+            let held = ["ctrl", "shift", "alt", "win"].contains(&key);
+            let combo = if held { format!("{key}+a") } else { key.into() };
+            assert!(crate::apps::parse_combo(&combo).is_some(), "{key}");
         }
     }
 

@@ -2,6 +2,7 @@
 use crate::act::{Act, Power, WindowAct};
 use crate::bar::{health_ink, orb_ball, orb_eyes, Panel};
 use crate::config::{Config, Light, Material};
+use crate::draw::api::SYSTEMTIME;
 use crate::draw::{Gfx, Ink, Rect, Style};
 use crate::focus::{self, Focus};
 use crate::format::{gb, month_shape, play_time, rate, shift_month, uptime};
@@ -10,8 +11,8 @@ use crate::page::{Builder, Dot, Page, Part, Row, BODY};
 use crate::sources::media::Command;
 use crate::state::{Health, State};
 use crate::theme::{self, Theme, TEXT};
+use crate::words;
 use std::collections::HashSet;
-use windows::Win32::Foundation::SYSTEMTIME;
 
 /// What a panel remembers while it is open, and the switches the bar keeps itself.
 #[derive(Default)]
@@ -32,13 +33,15 @@ pub struct Local {
     pub time: String,
     /// Milliseconds since 1970.
     pub millis: i64,
+    /// The open menu as the app in front describes it, where apps do that.
+    pub rows: Option<Vec<Part>>,
 }
 
 pub fn build(g: &Gfx, theme: Theme, panel: Panel, s: &State, c: &Config, l: &Local) -> Page {
     match panel {
         Panel::Orvyn => orvyn(g, theme, s, c, l),
-        Panel::App => app(g, theme, s),
-        Panel::Menu(i) => menu(g, theme, s, c, i),
+        Panel::App => app(g, theme, s, l),
+        Panel::Menu(i) => menu(g, theme, s, c, l, i),
         Panel::Agents => agents(g, theme, s),
         Panel::Media => {
             let mut b = Builder::panel(g, theme, 328.0);
@@ -56,7 +59,7 @@ pub fn build(g: &Gfx, theme: Theme, panel: Panel, s: &State, c: &Config, l: &Loc
 }
 
 fn settings(page: &str) -> Act {
-    Act::Open(format!("ms-settings:{page}"))
+    Act::Open(format!("{}{page}", words::SETTINGS))
 }
 
 fn orvyn(g: &Gfx, theme: Theme, s: &State, c: &Config, l: &Local) -> Page {
@@ -74,15 +77,17 @@ fn orvyn(g: &Gfx, theme: Theme, s: &State, c: &Config, l: &Local) -> Page {
         parts.push(Part::Rule);
     }
     parts.extend([
-        row("About This PC", settings("about")),
+        row(words::ABOUT, settings("about")),
         row("System Settings…", settings("")),
-        row("Task Manager", Act::TaskManager),
+        row(words::TASKS, Act::TaskManager),
         Part::Rule,
-        Part::Row(Row::new("Lock Screen").act(Act::Power(Power::Lock)).key("⊞ L")),
+        Part::Row(Row::new("Lock Screen").act(Act::Power(Power::Lock)).key(words::LOCK_KEYS)),
         row("Sleep", Act::Power(Power::Sleep)),
         sure("Restart", Power::Restart),
         sure("Shut Down", Power::ShutDown),
         Part::Rule,
+        #[cfg(target_os = "macos")]
+        row("Show the Mac Menu Bar", Act::Peek),
         row("Edit Bar Settings…", Act::EditSettings),
         Part::Row(Row::new("Quit Orvyn Bar").act(Act::Quit).end(env!("CARGO_PKG_VERSION"))),
     ]);
@@ -98,14 +103,8 @@ fn orvyn(g: &Gfx, theme: Theme, s: &State, c: &Config, l: &Local) -> Page {
     b.w = b.w.max(266.0);
     b.draw(move |p| {
         orb_ball(p, 15.0, 14.0, 42.0, mood);
-        let at = p.dc.clone();
-        unsafe {
-            // The eyes are drawn around the middle of a square; move that square onto the ball.
-            let m = windows_numerics::Matrix3x2 { M31: p.base.M31 + 15.0 * p.k, M32: p.base.M32 + 14.0 * p.k, ..p.base };
-            at.SetTransform(&m);
-            orb_eyes(p, 42.0);
-            at.SetTransform(&p.base);
-        }
+        // The eyes are drawn around the middle of a square; that square goes onto the ball.
+        p.at(15.0, 14.0, |p| orb_eyes(p, 42.0));
     });
     let (w, dim) = (b.w - 70.0 - 14.0, theme.dim());
     b.text("Orvyn", Style::new(150, 640), 70.0, 27.0, w, TEXT);
@@ -115,22 +114,41 @@ fn orvyn(g: &Gfx, theme: Theme, s: &State, c: &Config, l: &Local) -> Page {
     b.finish()
 }
 
-fn app(g: &Gfx, theme: Theme, s: &State) -> Page {
-    let name = &s.app.1;
-    let parts = vec![
-        Part::Row(Row::new(format!("Hide {name}")).act(Act::Window(WindowAct::Minimise))),
-        Part::Row(Row::new("Show Desktop").act(Act::Keys("win+d".into())).key("⊞ D")),
-        Part::Rule,
-        Part::Row(Row::new("Close Window").act(Act::Window(WindowAct::Close)).key("Alt F4")),
-        Part::Row(Row::new(format!("Quit {name}")).act(Act::Window(WindowAct::Quit))),
-    ];
+fn list(g: &Gfx, theme: Theme, l: &Local, parts: Vec<Part>) -> Page {
     let mut b = Builder::list(g, theme, &parts);
-    b.parts(parts);
+    // Some apps have more fonts in a menu than a display has lines.
+    if parts.len() > 14 {
+        b.scrolling((l.tallest - 12.0).max(120.0), |b| b.parts(parts));
+    } else {
+        b.parts(parts);
+    }
     b.finish()
 }
 
-fn menu(g: &Gfx, theme: Theme, s: &State, c: &Config, i: usize) -> Page {
-    let entries = menus::for_app(&s.app.0, &c.menus).into_iter().nth(i).map(|m| m.entries).unwrap_or_default();
+fn app(g: &Gfx, theme: Theme, s: &State, l: &Local) -> Page {
+    let name = &s.app.1;
+    let mut parts = l.rows.clone().unwrap_or_default();
+    if parts.is_empty() {
+        parts.push(Part::Row(Row::new(format!("Hide {name}")).act(Act::Window(WindowAct::Minimise)).key(words::HIDE_KEYS)));
+        #[cfg(windows)]
+        parts.extend([
+            Part::Row(Row::new("Show Desktop").act(Act::Keys("win+d".into())).key("⊞ D")),
+            Part::Rule,
+            Part::Row(Row::new("Close Window").act(Act::Window(WindowAct::Close)).key("Alt F4")),
+        ]);
+        parts.push(Part::Row(Row::new(format!("Quit {name}")).act(Act::Window(WindowAct::Quit)).key(words::QUIT_KEYS)));
+        #[cfg(target_os = "macos")]
+        parts.extend([Part::Rule, Part::Row(Row::new("Show This App's Menus…").act(Act::AllowMenus))]);
+    }
+    list(g, theme, l, parts)
+}
+
+fn menu(g: &Gfx, theme: Theme, s: &State, c: &Config, l: &Local, i: usize) -> Page {
+    if let Some(rows) = &l.rows {
+        return list(g, theme, l, rows.clone());
+    }
+    let title = menus::titles(s, &c.menus).into_iter().nth(i).unwrap_or_default();
+    let entries = menus::for_app(&s.app.0, &c.menus).into_iter().find(|m| m.title == title).map(|m| m.entries).unwrap_or_default();
     let parts: Vec<Part> = entries
         .into_iter()
         .map(|e| match e {
@@ -141,9 +159,7 @@ fn menu(g: &Gfx, theme: Theme, s: &State, c: &Config, i: usize) -> Page {
             }
         })
         .collect();
-    let mut b = Builder::list(g, theme, &parts);
-    b.parts(parts);
-    b.finish()
+    list(g, theme, l, parts)
 }
 
 fn agents(g: &Gfx, theme: Theme, s: &State) -> Page {
@@ -306,6 +322,8 @@ fn compute(g: &Gfx, theme: Theme, s: &State, c: &Config) -> Page {
     b.space(2.0);
     if let Some(u) = &y.gpu {
         b.gauge("load", "Graphics", &percent(u.load), u.load as f32 / 100.0);
+    }
+    if let Some(u) = y.card() {
         b.gauge("vram", "Video memory", &format!("{} of {} GB", gb(u.used, 1), gb(u.total, 0)), u.used as f32 / u.total.max(1) as f32);
     }
     b.gauge("cpu", "Processor", &percent(y.cpu), y.cpu as f32 / 100.0);
@@ -332,13 +350,13 @@ fn network(g: &Gfx, theme: Theme, s: &State) -> Page {
     let mut b = Builder::panel(g, theme, 320.0);
     let n = &s.network;
     let list = |v: &std::collections::VecDeque<f32>| v.iter().copied().collect::<Vec<_>>();
-    b.title(if n.on { &n.name } else { "Offline" }, &if n.on { format!("{} Mbps", n.mbps) } else { String::new() }, true);
+    b.title(if n.on { &n.name } else { "Offline" }, &if n.on && n.mbps > 0 { format!("{} Mbps", n.mbps) } else { String::new() }, true);
     b.graph(vec![(list(&s.past.down), theme::BLUE), (list(&s.past.up), theme::PINK)], 200.0 * 1024.0);
     b.space(9.0);
     for (label, value, ink) in [("Download", n.down, theme::BLUE), ("Upload", n.up, theme::PINK)] {
         b.row(Row { digits: true, ..Row::new(label).dot(Dot::Ink(ink)).end(format!("{}B/s", rate(value))) });
     }
-    b.section("This PC", &n.ip, true);
+    b.section(words::THIS, &n.ip, true);
     if s.tailnet.installed {
         b.space(-10.0);
         b.section("Tailscale", if s.tailnet.on { &s.tailnet.ip } else { "Off" }, true);
@@ -429,9 +447,9 @@ fn control(g: &Gfx, theme: Theme, c: &Config, l: &Local) -> Page {
         ("awake", "Keep Awake", on(l.awake), Act::Awake, Some(l.awake)),
         ("startup", "Open at Login", on(l.at_login), Act::OpenAtLogin, Some(l.at_login)),
         ("displays", "All Displays", if c.all_displays { "On" } else { "Main only" }, Act::AllDisplays, Some(c.all_displays)),
-        ("shot", "Screenshot", "Select an area", Act::Keys("win+shift+s".into()), None),
-        ("project", "Displays", "Mirror, extend", Act::Keys("win+p".into()), None),
-        ("lock", "Lock Screen", "⊞ L", Act::Power(Power::Lock), None),
+        ("shot", "Screenshot", "Select an area", Act::Keys(words::SHOT.into()), None),
+        ("project", "Displays", words::DISPLAYS, words::displays(), None),
+        ("lock", "Lock Screen", words::LOCK_KEYS, Act::Power(Power::Lock), None),
     ];
     let w = (b.inner() - 8.0) / 2.0;
     let dim = theme.dim();

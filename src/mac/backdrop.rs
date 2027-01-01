@@ -1,0 +1,170 @@
+//! The demo's own wallpaper on a Mac, and a tour that takes pictures of everything:
+//! `orvyn-bar --demo [folder]`. With a folder it saves its pictures there and ends; without one it stays.
+use super::wallpaper;
+use crate::act::Act;
+use crate::app::Start;
+use crate::bar::Panel;
+use crate::config::Material;
+use crate::image::Source;
+use crate::page::{Further, Part, Row};
+use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::*;
+use std::sync::Arc;
+
+pub enum Step {
+    Wait,
+    Scene(isize),
+    Open(Panel),
+    Into(Vec<usize>),
+    Close,
+    Point(f32),
+    Leave,
+    Key(u16),
+    Material(Material),
+}
+
+pub struct Tour {
+    pub wallpaper: Source,
+    /// Whether the program ends with it.
+    pub ends: bool,
+    folder: String,
+    /// What to do, how long that takes in milliseconds, and what the picture of it is called.
+    steps: std::vec::IntoIter<(Step, u32, &'static str)>,
+    picture: &'static str,
+}
+
+impl Tour {
+    /// Takes the picture of the step before, then tells the next one.
+    pub fn next(&mut self) -> Option<(Step, u32)> {
+        if !self.picture.is_empty() {
+            let file = format!("{}/{}.png", self.folder, self.picture);
+            let _ = std::process::Command::new("/usr/sbin/screencapture").args(["-x", "-m", &file]).status();
+        }
+        let (step, ms, picture) = self.steps.next()?;
+        self.picture = picture;
+        Some((step, ms))
+    }
+}
+
+fn steps() -> Vec<(Step, u32, &'static str)> {
+    use Step::*;
+    let mut all = vec![
+        (Wait, 1800, "bar-frosted"),
+        (Scene(10), 90, "switching-90ms"),
+        (Wait, 90, "switching-180ms"),
+        (Wait, 1400, "switched"),
+        (Scene(2), 1400, "trouble"),
+        (Scene(103), 1400, "laptop"),
+        (Scene(0), 1000, ""),
+        (Point(700.0), 700, "pointing"),
+        (Leave, 300, ""),
+        (Open(Panel::Orvyn), 70, "opening-70ms"),
+        (Wait, 90, "opening-160ms"),
+        (Wait, 1300, "orvyn-frosted"),
+    ];
+    let panels = [
+        (Panel::App, "app"),
+        (Panel::Menu(1), "menu"),
+        (Panel::Agents, "agents"),
+        (Panel::Media, "media"),
+        (Panel::Servers, "servers"),
+        (Panel::Compute, "compute"),
+        (Panel::Network, "network"),
+        (Panel::Sound, "sound"),
+        (Panel::Control, "control"),
+        (Panel::Calendar, "calendar"),
+    ];
+    for (panel, name) in panels {
+        all.push((Open(panel), 1300, name));
+        if name == "menu" {
+            all.push((Key(125), 300, "menu-key"));
+            all.push((Into(vec![2, 3]), 900, "submenu"));
+        }
+    }
+    all.extend([
+        (Open(Panel::Orvyn), 120, "changing-120ms"),
+        (Wait, 1200, ""),
+        (Material(crate::config::Material::Clear), 1600, "orvyn-clear"),
+        (Open(Panel::Control), 1300, "control-clear"),
+        (Close, 700, "bar-clear"),
+        (Material(crate::config::Material::Obsidian), 1400, "bar-obsidian"),
+        (Open(Panel::Control), 1300, "control-obsidian"),
+        (Close, 70, "closing-70ms"),
+        (Wait, 600, "closed"),
+    ]);
+    all
+}
+
+/// A made-up menu, with one of everything that a menu can have.
+pub fn menu(path: &[usize]) -> Option<Vec<Part>> {
+    let row = |label: &str, key: &str| Part::Row(Row::new(label).act(Act::Pick(vec![0])).key(key));
+    let faint = |label: &str, key: &str| Part::Row(Row { faint: true, ..Row::new(label).key(key) });
+    Some(match path {
+        [0] => vec![
+            row("About VS Code", ""),
+            Part::Rule,
+            row("Settings…", "⌘,"),
+            row("Check for Updates…", ""),
+            Part::Rule,
+            row("Hide VS Code", "⌘H"),
+            row("Hide Others", "⌥⌘H"),
+            Part::Rule,
+            row("Quit VS Code", "⌘Q"),
+        ],
+        [top, _] => {
+            let back = Row { further: Some(Further::Back), ..Row::new("Find").act(Act::Into(vec![*top])) };
+            vec![Part::Row(back), Part::Rule, row("Find…", "⌘F"), row("Find Next", "⌘G"), faint("Find Previous", "⇧⌘G")]
+        }
+        [top] => vec![
+            row("Undo", "⌘Z"),
+            faint("Redo", "⇧⌘Z"),
+            Part::Rule,
+            Part::Row(Row { further: Some(Further::Into), ..Row::new("Find").act(Act::Into(vec![*top, 3])) }),
+            Part::Rule,
+            row("Cut", "⌘X"),
+            row("Copy", "⌘C"),
+            row("Paste", "⌘V"),
+            row("Select All", "⌘A"),
+        ],
+        _ => return None,
+    })
+}
+
+pub fn start(args: &[String]) -> Option<Start> {
+    let at = args.iter().position(|a| a == "--demo")?;
+    let folder = args.get(at + 1).filter(|a| !a.starts_with("--")).cloned();
+    super::settle(args.iter().find_map(|a| a.strip_prefix("--material=")).unwrap_or("frosted"));
+    let mtm = MainThreadMarker::new()?;
+    NSApplication::sharedApplication(mtm);
+    let screen = NSScreen::screens(mtm).firstObject()?;
+    let (frame, k) = (screen.frame(), screen.backingScaleFactor());
+    let (w, h) = ((frame.size.width * k) as usize, (frame.size.height * k) as usize);
+    let pixels = Arc::new(wallpaper(w as i32, h as i32, args.iter().any(|a| a == "--bright")));
+
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            frame,
+            NSWindowStyleMask::Borderless,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    // Over every other window, under the bar.
+    window.setLevel(NSStatusWindowLevel);
+    unsafe { window.setReleasedWhenClosed(false) };
+    if let Some(view) = window.contentView() {
+        view.setWantsLayer(true);
+        if let Some(layer) = view.layer() {
+            let picture = crate::draw::image_of(pixels.to_vec(), w, h);
+            unsafe { layer.setContents(Some((*picture).as_ref())) };
+        }
+    }
+    window.orderFrontRegardless();
+    std::mem::forget(window);
+
+    let steps = if folder.is_some() { steps() } else { Vec::new() };
+    let ends = folder.is_some();
+    let wallpaper = Source::Pixels(pixels, w, h);
+    Some(Start { demo: Some(Tour { wallpaper, ends, folder: folder.unwrap_or_default(), steps: steps.into_iter(), picture: "" }) })
+}

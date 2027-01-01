@@ -5,9 +5,9 @@ on the shape before you spend an evening on it.
 
 ## Build and run
 
-You need Windows 11 and [Rust](https://rustup.rs) with the MSVC toolchain.
+You need [Rust](https://rustup.rs), and either Windows 11 with the MSVC toolchain or a Mac with the Xcode command line tools.
 
-```powershell
+```sh
 cargo run --release
 ```
 
@@ -19,15 +19,35 @@ its own backdrop, and it closes by itself:
 cargo run --release --features demo -- --demo 100,100,1600,640,1 60 --material=clear
 ```
 
+On a Mac the demo covers the main display. Given a folder, it goes through everything, saves a picture of each step there
+and ends; without one, press Ctrl+C in the terminal:
+
+```sh
+cargo run --release --features demo -- --demo pictures
+```
+
+`packaging/mac/package.sh` builds the Mac app for both processors, and `packaging/mac/measure.sh` says what it costs.
+
 Before you open a pull request:
 
-```powershell
+```sh
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test
 ```
 
+From Windows you can at least type-check the Mac half, and GitHub runs the rest:
+
+```sh
+rustup target add aarch64-apple-darwin
+cargo clippy --target aarch64-apple-darwin --all-targets --all-features -- -D warnings
+```
+
 ## How it is put together
+
+What the bar shows is the same code on both systems. Each has its own half below that, with the same names: the files in
+`src/mac/` stand in for those of the same name in `src/`. The table is about Windows; where a Mac differs, the comment at
+the top of its file says how.
 
 | Where | What |
 | --- | --- |
@@ -42,7 +62,7 @@ Three rules keep it small and smooth:
 1. **Paint once, then let the compositor move it.** Nothing here redraws at 60 frames a second.
 2. **Nothing jumps at the end of an animation.** Text that moves is the finished picture from the first frame. See the
    comment at the top of `src/draw/ignite.rs`.
-3. **Measure memory before and after.** Task Manager's figure for a release build is part of the review.
+3. **Measure memory before and after.** Task Manager's or Activity Monitor's figure for a release build is part of the review.
 
 ## Icons
 
@@ -51,4 +71,4 @@ paste a brand's own file. Then add the name to the list in `src/draw/icon.rs`, a
 
 ## Menus
 
-A menu is one line of text in `src/menus.rs`. A test checks that every shortcut in it can be pressed.
+On Windows, a menu is one line of text in `src/menus.rs`. A test checks that every shortcut in it can be pressed.

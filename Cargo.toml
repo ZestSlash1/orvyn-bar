@@ -3,11 +3,11 @@ name = "orvyn-bar"
 version = "1.0.1"
 edition = "2021"
 rust-version = "1.85"
-description = "A menu bar for Windows, with real glass and living light. Native Rust, no browser inside."
+description = "A menu bar for Windows and macOS, with real glass and living light. Native Rust, no browser inside."
 license = "MIT"
 repository = "https://github.com/ZestSlash1/orvyn-bar"
 readme = "README.md"
-keywords = ["windows", "menubar", "desktop", "composition", "direct2d"]
+keywords = ["windows", "menubar", "desktop", "macos", "direct2d"]
 categories = ["gui"]
 
 [[bin]]
@@ -20,10 +20,26 @@ demo = []
 
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
+
+[target.'cfg(windows)'.dependencies]
 windows-core = "0.61"
 windows-numerics = "0.2"
 
-[dependencies.windows]
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+libc = "0.2"
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-application-services = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-core-text = "0.3"
+objc2-foundation = "0.3"
+objc2-image-io = "0.3"
+objc2-quartz-core = "0.3"
+
+[target.'cfg(windows)'.dependencies.windows]
 version = "0.61"
 features = [
     "Foundation",

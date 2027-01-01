@@ -9,6 +9,8 @@ const SMALL: Style = Style::new(115, 480);
 const KEY: Style = Style::new(115, 450);
 const VALUE: Style = Style::mono(120);
 const ROW: f32 = 28.0;
+/// Room for a tick in front of a label.
+const TICK: f32 = 19.0;
 
 pub struct Hit {
     pub r: Rect,
@@ -65,6 +67,19 @@ pub struct Row {
     /// Shows that it opens something outside the bar.
     pub leaves: bool,
     pub danger: bool,
+    /// Cannot be chosen now.
+    pub faint: bool,
+    /// Leaves room for a tick at the start, and shows it if this is true.
+    pub tick: Option<bool>,
+    /// Shows that it opens a further list, or leads back from one.
+    pub further: Option<Further>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+#[cfg_attr(windows, allow(dead_code))]
+pub enum Further {
+    Into,
+    Back,
 }
 
 impl Row {
@@ -85,6 +100,7 @@ impl Row {
     }
 }
 
+#[derive(Clone)]
 pub enum Part {
     Rule,
     Row(Row),
@@ -118,7 +134,9 @@ impl<'a> Builder<'a> {
             Part::Row(r) => {
                 let key = if r.key.is_empty() { 0.0 } else { g.text(&r.key, KEY, 300.0).w + 34.0 };
                 let end = if r.end.is_empty() { 0.0 } else { g.text(&r.end, BODY, 300.0).w + 24.0 };
-                g.text(&r.label, BODY, 420.0).w + key + end + if r.leaves { 34.0 } else { 0.0 }
+                let start = if r.tick.is_some() || r.further == Some(Further::Back) { TICK } else { 0.0 };
+                let further = if r.leaves || r.further == Some(Further::Into) { 34.0 } else { 0.0 };
+                g.text(&r.label, BODY, 420.0).w + start + key + end + further
             }
         });
         let w = widest.fold(0.0, f32::max) + 32.0;
@@ -225,12 +243,16 @@ impl<'a> Builder<'a> {
             self.glyph("out", right - 14.0, middle - 7.0, 14.0, dim);
             right -= 21.0;
         }
+        if r.further == Some(Further::Into) {
+            self.glyph("forward", right - 13.0, middle - 7.0, 14.0, dim);
+            right -= 21.0;
+        }
         if !r.end.is_empty() {
             let style = if r.digits { Style::mono(115) } else { BODY };
             right -= self.text_end(&r.end, style, right, middle, 160.0, if r.danger { theme::BAD } else { dim }) + 14.0;
         }
         if !r.key.is_empty() {
-            right -= self.text_end(&r.key, KEY, right, middle, 160.0, dim) + 14.0;
+            right -= self.text_end(&r.key, KEY, right, middle, 160.0, if r.faint { dim.dim(0.5) } else { dim }) + 14.0;
         }
         let mut x = self.pad;
         if let Some(dot) = r.dot {
@@ -246,8 +268,19 @@ impl<'a> Builder<'a> {
             });
             x += 17.0;
         }
+        if r.further == Some(Further::Back) {
+            self.glyph("back", x - 3.0, middle - 7.0, 14.0, dim);
+            x += TICK;
+        } else if let Some(on) = r.tick {
+            if on {
+                self.glyph("tick", x - 3.0, middle - 7.0, 14.0, TEXT);
+            }
+            x += TICK;
+        }
         let ink = if r.danger {
             theme::BAD
+        } else if r.faint {
+            dim.dim(0.55)
         } else if list || r.dot.is_none() || r.act.is_some() {
             TEXT
         } else {

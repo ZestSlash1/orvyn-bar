@@ -1,6 +1,7 @@
 //! The menus beside the app's name. Windows apps do not share their menus, so each entry presses that app's own
-//! shortcut.
+//! shortcut. On a Mac they do, so there only the menus a person added come from here.
 use crate::act::{Act, WindowAct};
+use crate::state::State;
 use serde_json::{Map, Value};
 
 #[derive(Clone, PartialEq, Debug)]
@@ -74,7 +75,8 @@ fn parse(spec: &str) -> Menu {
 /// The menus for a program. `own` holds the person's, as `{"app.exe": {"Title": {"Label": "ctrl+x", "-": ""}}}`.
 /// A title that is already there is replaced; a new one goes before Window.
 pub fn for_app(exe: &str, own: &Map<String, Value>) -> Vec<Menu> {
-    let set = SETS.iter().find(|(names, _)| names.contains(&exe)).map_or(STANDARD, |(_, set)| set);
+    let known = SETS.iter().find(|(names, _)| names.contains(&exe)).map_or(STANDARD, |(_, set)| set);
+    let set = if cfg!(windows) { known } else { &[] };
     let mut menus: Vec<Menu> = set.iter().map(|s| parse(s)).collect();
     let mine = own.iter().find(|(name, _)| name.eq_ignore_ascii_case(exe)).and_then(|(_, v)| v.as_object());
     for (title, list) in mine.into_iter().flatten() {
@@ -87,14 +89,26 @@ pub fn for_app(exe: &str, own: &Map<String, Value>) -> Vec<Menu> {
         let menu = Menu { title: title.clone(), entries };
         match menus.iter().position(|m| m.title == *title) {
             Some(i) => menus[i] = menu,
-            None => menus.insert(menus.len().saturating_sub(1), menu),
+            None => menus.insert(menus.iter().position(|m| m.title == "Window").unwrap_or(menus.len()), menu),
         }
     }
     menus
 }
 
+/// The titles beside the name of the app in front.
+pub fn titles(s: &State, own: &Map<String, Value>) -> Vec<String> {
+    if s.menus.is_empty() {
+        for_app(&s.app.0, own).into_iter().map(|m| m.title).collect()
+    } else {
+        s.menus.clone()
+    }
+}
+
 /// A shortcut as it is printed at the end of a row.
 pub fn pretty(combo: &str) -> String {
+    if cfg!(target_os = "macos") {
+        return pretty_mac(combo);
+    }
     let name = |k: &str| match k {
         "ctrl" => "Ctrl".into(),
         "shift" => "⇧".into(),
@@ -117,11 +131,37 @@ pub fn pretty(combo: &str) -> String {
     combo.split('+').map(name).collect::<Vec<String>>().join(" ")
 }
 
+/// As menus on a Mac print it: signs without spaces, always in the same order.
+fn pretty_mac(combo: &str) -> String {
+    let keys: Vec<&str> = combo.split('+').collect();
+    let held = [("ctrl", "⌃"), ("alt", "⌥"), ("shift", "⇧"), ("win", "⌘"), ("cmd", "⌘")];
+    let mut out: String = held.iter().filter(|(name, _)| keys.contains(name)).map(|(_, sign)| *sign).collect();
+    for k in keys.iter().filter(|k| !held.iter().any(|(name, _)| name == *k)) {
+        out += &match *k {
+            "left" => "←".into(),
+            "right" => "→".into(),
+            "up" => "↑".into(),
+            "down" => "↓".into(),
+            "plus" => "+".into(),
+            "minus" => "−".into(),
+            "tick" => "`".into(),
+            "dot" => ".".into(),
+            "tab" => "⇥".into(),
+            "enter" => "↩".into(),
+            "del" => "⌫".into(),
+            "esc" => "⎋".into(),
+            other => other.to_uppercase(),
+        };
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    #[cfg(windows)]
     fn every_shortcut_can_be_pressed() {
         for (names, _) in SETS.iter().chain(&[(&["other.exe"][..], STANDARD)]) {
             for menu in for_app(names[0], &Map::new()) {
@@ -136,6 +176,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn a_person_can_add_and_replace() {
         let own = serde_json::json!({ "Paint.exe": { "Layer": { "New Layer": "ctrl+shift+n", "-": "", "Close": "!close" }, "Edit": { "Undo": "ctrl+z" } } });
         let menus = for_app("paint.exe", own.as_object().unwrap());
@@ -145,6 +186,13 @@ mod tests {
     }
 
     #[test]
+    fn prints_shortcuts_as_a_mac_does() {
+        assert_eq!(pretty_mac("shift+cmd+t"), "⇧⌘T");
+        assert_eq!(pretty_mac("ctrl+alt+left"), "⌃⌥←");
+    }
+
+    #[test]
+    #[cfg(windows)]
     fn prints_shortcuts() {
         assert_eq!(pretty("ctrl+shift+t"), "Ctrl ⇧ T");
         assert_eq!(pretty("alt+left"), "Alt ←");

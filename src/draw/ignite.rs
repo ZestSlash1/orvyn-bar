@@ -2,34 +2,11 @@
 //!
 //! The finished line is painted once. Each letter is then a window onto its own columns of that one picture, so when
 //! the letters come to rest they *are* the finished line. Nothing is swapped at the end, and nothing can jump.
-use super::{put_on_top, px, v2, v3, Ease, Gfx, Ink, Style, Text};
-use windows::core::{h, Interface, Result};
+use super::letters::{columns, Line, GLOW, PAD, SPARK};
+use super::{put_on_top, px, v2, v3, Ease, Gfx, Style, Text};
+use windows::core::{h, Result};
 use windows::Win32::Graphics::DirectWrite::DWRITE_CLUSTER_METRICS;
-use windows::UI::Composition::{AnimationDelayBehavior, CompositionObject, ContainerVisual};
-
-/// Room around the text for its halo.
-const PAD: f32 = 6.0;
-const SPARK: Ink = Ink::hex(0xD9FFFF);
-const GLOW: Ink = Ink::hex(0x22D3EE);
-
-/// Where each letter starts, in device pixels from the left of the picture. The first starts at the very left and the
-/// end is the picture's right edge, so together the letters cover all of it exactly once.
-fn columns(widths: &[(f32, bool)], text: f32, k: f32) -> Vec<f32> {
-    let mut starts = vec![0.0];
-    let mut x = 0.0;
-    for (i, (w, space)) in widths.iter().enumerate() {
-        // A space travels with the letter before it. Letters past the end were replaced by "…".
-        if i > 0 && !space && x < text - 1.0 {
-            let at = px(PAD + x, k);
-            if at > starts[starts.len() - 1] {
-                starts.push(at);
-            }
-        }
-        x += w;
-    }
-    starts.push(((text + PAD * 2.0) * k).ceil());
-    starts
-}
+use windows::UI::Composition::ContainerVisual;
 
 fn letters(t: &Text) -> Vec<(f32, bool)> {
     unsafe {
@@ -42,15 +19,6 @@ fn letters(t: &Text) -> Vec<(f32, bool)> {
         // Bit 1 of the flags: white space.
         list.iter().map(|c| (c.width, c._bitfield & 2 != 0)).collect()
     }
-}
-
-/// How a line of text is shown.
-pub struct Line {
-    pub ink: Ink,
-    pub halo: Ink,
-    pub height: f32,
-    /// Whether the letters arrive as light, or are simply there.
-    pub spark: bool,
 }
 
 impl Gfx {
@@ -92,42 +60,8 @@ impl Gfx {
             self.vector3(&letter, h!("Offset"), Some(v3(x + 1.6 * k, -4.4 * k)), v3(x, 0.0), 560, delay, Ease::Out)?;
             self.scalar(&letter, h!("RotationAngleInDegrees"), Some(11.0), 0.0, 520, delay, Ease::Out)?;
             self.scalar(&letter, h!("Opacity"), Some(0.0), 1.0, 200, delay, Ease::Out)?;
-            let cooling = self.c.CreateScalarKeyFrameAnimation()?;
-            for (at, value) in [(0.0, 1.0), (0.34, 1.0), (1.0, 0.0)] {
-                cooling.InsertKeyFrame(at, value)?;
-            }
-            cooling.SetDuration(super::span(640))?;
-            cooling.SetDelayTime(super::span(delay))?;
-            cooling.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
-            hot.cast::<CompositionObject>()?.StartAnimation(h!("Opacity"), &cooling)?;
+            self.keys(&hot, h!("Opacity"), &[(0.0, 1.0), (0.34, 1.0), (1.0, 0.0)], 640, delay)?;
         }
         Ok((root, t.w))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn letters_cover_the_picture_exactly_once() {
-        for k in [1.0, 1.25, 1.5, 2.0] {
-            let widths = [(8.3, false), (6.1, false), (3.2, true), (9.9, false), (2.7, false)];
-            let text = widths.iter().map(|w| w.0).sum::<f32>();
-            let c = columns(&widths, text, k);
-            assert_eq!((c[0], c[c.len() - 1]), (0.0, ((text + PAD * 2.0) * k).ceil()));
-            assert!(c.windows(2).all(|p| p[0] < p[1]), "{c:?}");
-            // Whole device pixels, so a letter at rest is copied and never resampled.
-            assert!(c.iter().all(|x| x.fract() == 0.0), "{c:?}");
-            assert_eq!(c.len(), 5, "the space joins the letter before it");
-        }
-    }
-
-    #[test]
-    fn a_shortened_title_keeps_its_ending() {
-        let widths = [(10.0, false); 10];
-        let c = columns(&widths, 45.0, 1.0);
-        assert_eq!(c[c.len() - 1], 57.0);
-        assert!(c[c.len() - 2] < 51.0);
     }
 }

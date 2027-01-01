@@ -1,5 +1,6 @@
 //! Decoding pictures with the codecs Windows already has, straight to the small size that is shown.
 use crate::state::Picture;
+use crate::theme::luminance;
 use windows::core::{Interface, Result, HSTRING};
 use windows::Win32::Foundation::{GENERIC_READ, RECT};
 use windows::Win32::Graphics::Imaging::*;
@@ -41,11 +42,6 @@ pub fn square(bytes: &[u8], side: u32) -> Option<Picture> {
         }
     };
     decode().ok()
-}
-
-fn luminance(b: f32, g: f32, r: f32) -> f32 {
-    let line = |v: f32| (v / 255.0).powf(2.2);
-    0.2126 * line(r) + 0.7152 * line(g) + 0.0722 * line(b)
 }
 
 /// The part of a `pw` by `ph` picture that lands on the top `strip` pixels of a `sw` by `sh` display.

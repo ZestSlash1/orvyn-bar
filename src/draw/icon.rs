@@ -8,8 +8,8 @@ macro_rules! glyphs {
     };
 }
 
-static APPS: &[(&str, &str)] = glyphs!("apps": "edge", "claude", "aloha", "zapfast", "player", "terminal", "chrome", "firefox", "brave", "code", "folder", "spotify", "discord", "slack", "steam", "obsidian", "figma", "notion", "whatsapp", "telegram", "obs", "vlc", "docker", "mail", "video", "note", "blender");
-static UI: &[(&str, &str)] = glyphs!("ui": "play", "pause", "next", "previous", "music", "back", "forward", "out", "awake", "displays", "startup", "shot", "project", "lock", "control");
+static APPS: &[(&str, &str)] = glyphs!("apps": "edge", "claude", "aloha", "zapfast", "player", "terminal", "chrome", "firefox", "brave", "code", "folder", "spotify", "discord", "slack", "steam", "obsidian", "figma", "notion", "whatsapp", "telegram", "obs", "vlc", "docker", "mail", "video", "note", "blender", "safari", "messages", "calendar", "photos", "store", "maps", "gear", "checklist", "music");
+static UI: &[(&str, &str)] = glyphs!("ui": "play", "pause", "next", "previous", "music", "back", "forward", "out", "awake", "displays", "startup", "shot", "project", "lock", "control", "tick");
 
 /// Which glyph a program gets, by the start of its executable or package name.
 static PROGRAMS: &[(&str, &str)] = &[
@@ -63,6 +63,66 @@ static PROGRAMS: &[(&str, &str)] = &[
     ("notepad", "note"),
     ("microsoft.windowsnotepad", "note"),
     ("blender", "blender"),
+    // On a Mac, by the start of the bundle identifier.
+    ("com.apple.finder", "folder"),
+    ("com.apple.safari", "safari"),
+    ("com.apple.mobilesms", "messages"),
+    ("com.apple.ichat", "messages"),
+    ("com.apple.mail", "mail"),
+    ("com.apple.ical", "calendar"),
+    ("com.apple.photos", "photos"),
+    ("com.apple.appstore", "store"),
+    ("com.apple.maps", "maps"),
+    ("com.apple.systempreferences", "gear"),
+    ("com.apple.reminders", "checklist"),
+    ("com.apple.notes", "note"),
+    ("com.apple.textedit", "note"),
+    ("com.apple.music", "music"),
+    ("com.apple.itunes", "music"),
+    ("com.apple.facetime", "video"),
+    ("com.apple.quicktimeplayer", "player"),
+    ("com.apple.tv", "player"),
+    ("com.apple.terminal", "terminal"),
+    ("com.apple.dt.xcode", "code"),
+    ("com.googlecode.iterm2", "terminal"),
+    ("com.mitchellh.ghostty", "terminal"),
+    ("com.github.wez.wezterm", "terminal"),
+    ("org.alacritty", "terminal"),
+    ("dev.warp", "terminal"),
+    ("net.kovidgoyal.kitty", "terminal"),
+    ("com.google.chrome", "chrome"),
+    ("org.chromium", "chrome"),
+    ("com.microsoft.edgemac", "edge"),
+    ("com.brave", "brave"),
+    ("org.mozilla", "firefox"),
+    ("app.zen-browser", "firefox"),
+    ("com.anthropic.claude", "claude"),
+    ("com.microsoft.vscode", "code"),
+    ("com.vscodium", "code"),
+    ("com.todesktop", "code"),
+    ("com.exafunction.windsurf", "code"),
+    ("com.google.antigravity", "code"),
+    ("com.sublimetext", "code"),
+    ("dev.zed", "code"),
+    ("com.jetbrains", "code"),
+    ("com.spotify.client", "spotify"),
+    ("com.hnc.discord", "discord"),
+    ("com.tinyspeck.slackmacgap", "slack"),
+    ("com.valvesoftware.steam", "steam"),
+    ("md.obsidian", "obsidian"),
+    ("com.figma", "figma"),
+    ("notion.id", "notion"),
+    ("net.whatsapp", "whatsapp"),
+    ("ru.keepcoder.telegram", "telegram"),
+    ("org.telegram", "telegram"),
+    ("com.obsproject", "obs"),
+    ("org.videolan.vlc", "vlc"),
+    ("com.colliderli.iina", "player"),
+    ("com.docker.docker", "docker"),
+    ("com.microsoft.outlook", "mail"),
+    ("us.zoom", "video"),
+    ("com.microsoft.teams", "video"),
+    ("org.blenderfoundation", "blender"),
 ];
 
 fn find(all: &'static [(&str, &str)], name: &str) -> Option<&'static str> {
@@ -71,6 +131,11 @@ fn find(all: &'static [(&str, &str)], name: &str) -> Option<&'static str> {
 
 pub fn ui(name: &str) -> &'static str {
     find(UI, name).unwrap_or("")
+}
+
+#[cfg(test)]
+pub fn all() -> impl Iterator<Item = &'static str> {
+    APPS.iter().chain(UI).map(|(_, svg)| *svg)
 }
 
 /// The glyph for an app on the bar, or `None` when it gets its first letter instead.

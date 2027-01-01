@@ -1,6 +1,7 @@
 //! Windows and displays. The window procedure only writes down what happened; the loop in `app` acts on it
 //! afterwards, so no handler ever runs inside another.
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
 use std::sync::OnceLock;
 use windows::core::{w, BOOL, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -15,11 +16,29 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Every window of the bar has this class. A title alone could also be a folder window that shows "Orvyn Bar".
 pub const CLASS: PCWSTR = w!("OrvynBar");
 
+/// Posted to the main window when a worker changed something; `state::take_changes` says what.
+pub const WM_CHANGED: u32 = WM_APP + 1;
 /// Another window came to the front.
 pub const WM_FRONT: u32 = WM_APP + 2;
 /// The wallpaper behind a bar was measured: which bar, and the brightness as bits.
 pub const WM_BEHIND: u32 = WM_APP + 3;
 pub const WM_DEMO: u32 = WM_APP + 9;
+
+static MAIN: AtomicIsize = AtomicIsize::new(0);
+
+pub fn set_main(hwnd: HWND) {
+    MAIN.store(hwnd.0 as isize, SeqCst);
+}
+
+/// Lets the window thread know that the state changed. Called from any thread.
+pub fn wake() {
+    let main = HWND(MAIN.load(SeqCst) as *mut _);
+    if !main.is_invalid() {
+        unsafe {
+            let _ = PostMessageW(Some(main), WM_CHANGED, WPARAM(0), LPARAM(0));
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Display {

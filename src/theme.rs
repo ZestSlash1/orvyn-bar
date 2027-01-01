@@ -18,6 +18,12 @@ pub const METER: [(f32, Ink); 4] =
 /// 3:1 contrast that text needs, even with its halo.
 const BRIGHT: f32 = 0.42;
 
+/// How bright a colour is, from 0 to 1, with each part from 0 to 255.
+pub fn luminance(b: f32, g: f32, r: f32) -> f32 {
+    let line = |v: f32| (v / 255.0).powf(2.2);
+    0.2126 * line(r) + 0.7152 * line(g) + 0.0722 * line(b)
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Theme {
     pub material: Material,

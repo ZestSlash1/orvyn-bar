@@ -1,20 +1,18 @@
-//! The bar with made-up data over a wallpaper of its own, for pictures and for trying the look:
-//! `cargo run --release --features demo -- --demo x,y,width,height,scale [seconds]`.
-//!
-//! It reads nothing from the PC, takes no focus and reserves no space. `WM_DEMO` drives it from a script.
-use crate::app::Start;
+//! The bar with made-up data over a wallpaper of its own, for pictures and for trying the look. It reads nothing from
+//! the computer, takes no focus and reserves no space.
+use crate::draw::api::SYSTEMTIME;
 use crate::state::*;
-use crate::window::Display;
 use serde_json::json;
 use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
-use windows::core::w;
-use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::WindowsAndMessaging::*;
+
+#[cfg_attr(windows, path = "backdrop.rs")]
+#[cfg_attr(target_os = "macos", path = "mac/backdrop.rs")]
+mod backdrop;
+pub use backdrop::*;
 
 pub const RUNNING: [bool; 6] = [true, true, false, true, true, false];
+#[cfg(windows)]
 const APPS: [(&str, &str); 6] = [
     ("code.exe", "VS Code"),
     ("msedge.exe", "Edge"),
@@ -22,6 +20,15 @@ const APPS: [(&str, &str); 6] = [
     ("windowsterminal.exe", "Terminal"),
     ("explorer.exe", "File Explorer"),
     ("spotify.exe", "Spotify"),
+];
+#[cfg(target_os = "macos")]
+const APPS: [(&str, &str); 6] = [
+    ("com.microsoft.vscode", "VS Code"),
+    ("com.apple.safari", "Safari"),
+    ("com.anthropic.claudefordesktop", "Claude"),
+    ("com.apple.terminal", "Terminal"),
+    ("com.apple.finder", "Finder"),
+    ("com.spotify.client", "Spotify"),
 ];
 
 type Colour = [f32; 3];
@@ -77,66 +84,6 @@ fn wallpaper(w: i32, h: i32, bright: bool) -> Vec<u8> {
     out
 }
 
-struct Backdrop {
-    w: i32,
-    h: i32,
-    pixels: Vec<u8>,
-}
-static BACKDROP: OnceLock<Backdrop> = OnceLock::new();
-
-unsafe extern "system" fn paint(hwnd: HWND, what: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if what != WM_PAINT {
-        return DefWindowProcW(hwnd, what, w, l);
-    }
-    if let Some(b) = BACKDROP.get() {
-        let mut ps = PAINTSTRUCT::default();
-        let dc = BeginPaint(hwnd, &mut ps);
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: b.w,
-                biHeight: -b.h,
-                biPlanes: 1,
-                biBitCount: 32,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        SetDIBitsToDevice(dc, 0, 0, b.w as u32, b.h as u32, 0, 0, 0, b.h as u32, b.pixels.as_ptr() as *const _, &info, DIB_RGB_COLORS);
-        let _ = EndPaint(hwnd, &ps);
-    }
-    LRESULT(0)
-}
-
-fn show_backdrop(r: RECT, bright: bool) -> windows::core::Result<()> {
-    let (w, h) = (r.right - r.left, r.bottom - r.top);
-    let _ = BACKDROP.set(Backdrop { w, h, pixels: wallpaper(w, h, bright) });
-    unsafe {
-        let module = GetModuleHandleW(None)?;
-        RegisterClassW(&WNDCLASSW {
-            lpfnWndProc: Some(paint),
-            hInstance: module.into(),
-            lpszClassName: w!("OrvynBarBackdrop"),
-            ..Default::default()
-        });
-        CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            w!("OrvynBarBackdrop"),
-            w!("Orvyn Bar backdrop"),
-            WS_POPUP | WS_VISIBLE,
-            r.left,
-            r.top,
-            w,
-            h,
-            None,
-            None,
-            Some(module.into()),
-            None,
-        )?;
-    }
-    Ok(())
-}
-
 /// A record sleeve: two soft circles on a dusk gradient.
 fn sleeve() -> Arc<Picture> {
     const SIDE: u32 = 144;
@@ -154,26 +101,15 @@ fn sleeve() -> Arc<Picture> {
     Arc::new(Picture { side: SIDE, pixels })
 }
 
-pub fn start(args: &[String]) -> Option<Start> {
-    let at = args.iter().position(|a| a == "--demo")?;
-    let n: Vec<f32> = args.get(at + 1).map(|v| v.split(',').filter_map(|n| n.parse().ok()).collect()).unwrap_or_default();
-    let [x, y, w, h, k] = n[..] else { return None };
-    let screen = RECT { left: x as i32, top: y as i32, right: (x + w) as i32, bottom: (y + h) as i32 };
-    let has = |name: &str| args.iter().any(|a| a == name);
+/// The demo must not read the settings of whoever runs it.
+fn settle(material: &str) {
     crate::config::replace(json!({
-        "material": args.iter().find_map(|a| a.strip_prefix("--material=")).unwrap_or("frosted"), "light": "full",
+        "material": material, "light": "full",
         "apps": APPS.map(|(exe, name)| json!({ "name": name, "exe": exe, "launch": "" })),
         "servers": [{ "name": "Home server", "host": "home", "port": 443, "url": "https://example.com" }],
         "services": [{ "name": "Local model", "port": 8080, "start": "x", "stop": "x" }]
     }));
-    show_backdrop(screen, has("--bright")).ok()?;
     scene(0);
-    let seconds = args.get(at + 2).and_then(|s| s.parse().ok()).unwrap_or(60);
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(seconds));
-        std::process::exit(0);
-    });
-    Some(Start { demo: Some(Display { screen, k, monitor: 0 }) })
 }
 
 /// Always the same moment, so pictures taken on different days match.
@@ -188,6 +124,9 @@ pub fn scene(n: isize) {
     let (event, app) = (n % 10, APPS[(n % 100 / 10) as usize % APPS.len()]);
     let mut s = read();
     s.app = (app.0.into(), app.1.into());
+    if cfg!(target_os = "macos") {
+        s.menus = ["File", "Edit", "Selection", "View", "Go", "Window", "Help"].map(String::from).to_vec();
+    }
     let agent = |title: &str, working, age| Agent { title: title.into(), working, age };
     s.agents = vec![
         agent("Refactor the parser", event == 0, 0),
@@ -240,11 +179,21 @@ pub fn scene(n: isize) {
         cpu: 23,
         ram: gib * 192 / 10,
         ram_total: 32 * gib,
-        gpu: Some(Gpu { name: "GeForce RTX 4070".into(), load: 41, temperature: 56, used: gib * 63 / 10, total: 12 * gib }),
+        gpu: Some(if cfg!(windows) {
+            Gpu { name: "GeForce RTX 4070".into(), load: 41, temperature: 56, used: gib * 63 / 10, total: 12 * gib }
+        } else {
+            Gpu { name: "Apple M3".into(), load: 41, ..Default::default() }
+        }),
         uptime: 6720,
     };
-    s.network =
-        Network { on: true, name: "Ethernet".into(), mbps: 1000, ip: "192.168.1.20".into(), down: 12.4 * 1048576.0, up: 860.0 * 1024.0 };
+    s.network = Network {
+        on: true,
+        name: if cfg!(windows) { "Ethernet" } else { "Wi-Fi" }.into(),
+        mbps: 1000,
+        ip: "192.168.1.20".into(),
+        down: 12.4 * 1048576.0,
+        up: 860.0 * 1024.0,
+    };
     s.sound = Sound { level: 64, muted: false, device: "Headphones".into() };
     s.battery = (n >= 100).then_some(Battery { percent: 72, charging: n >= 200, minutes_left: Some(190) });
     s.past = Past::default();

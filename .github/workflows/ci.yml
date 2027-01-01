@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, macos]
   pull_request:
 
 permissions:
@@ -11,7 +11,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  check:
+  windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,3 +26,38 @@ jobs:
         with:
           name: orvyn-bar
           path: target/release/orvyn-bar.exe
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, name: apple-silicon }
+          - { runner: macos-15-intel, name: intel }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo test --locked
+      - name: Take pictures of the demo
+        timeout-minutes: 5
+        run: |
+          cargo build --locked --release --features demo
+          mkdir pictures
+          ./target/release/orvyn-bar --demo pictures
+          ls -l pictures
+      - name: Package
+        run: bash packaging/mac/package.sh
+      - name: Run the app and measure it
+        run: bash packaging/mac/measure.sh | tee pictures/measured.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-pictures-${{ matrix.name }}
+          path: pictures
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orvyn-bar-mac-${{ matrix.name }}
+          path: target/mac/Orvyn-Bar-macOS.zip

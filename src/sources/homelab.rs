@@ -3,30 +3,108 @@ use crate::config;
 use crate::state::{self, Container, Docker, Health, Peer, Server, Tailnet, Topic};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// One HTTP request over a Windows named pipe, which is how Docker and Tailscale talk to local programs.
-fn ask(pipe: &str, host: &str, method: &str, path: &str) -> Option<(u16, String)> {
-    let mut pipe = (0..5).find_map(|_| {
-        OpenOptions::new().read(true).write(true).open(pipe).ok().or_else(|| {
-            std::thread::sleep(Duration::from_millis(60));
-            None
-        })
-    })?;
-    pipe.write_all(format!("{method} {path} HTTP/1.0\r\nHost: {host}\r\nContent-Length: 0\r\n\r\n").as_bytes()).ok()?;
+/// One HTTP request over an open pipe or socket, which is how Docker and Tailscale talk to local programs.
+fn talk(mut to: impl Read + Write, host: &str, method: &str, path: &str) -> Option<(u16, String)> {
+    to.write_all(format!("{method} {path} HTTP/1.0\r\nHost: {host}\r\nContent-Length: 0\r\n\r\n").as_bytes()).ok()?;
     let mut raw = Vec::new();
-    let _ = pipe.read_to_end(&mut raw); // the far end closes the pipe, which reads as an error
+    let _ = to.read_to_end(&mut raw); // the far end closes a pipe, which reads as an error
     let raw = String::from_utf8_lossy(&raw);
     let (head, body) = raw.split_once("\r\n\r\n")?;
     Some((head.split_whitespace().nth(1)?.parse().ok()?, body.to_string()))
 }
 
-fn docker_ask(method: &str, path: &str) -> Option<(u16, String)> {
-    ask(r"\\.\pipe\docker_engine", "docker", method, path)
+#[cfg(windows)]
+mod reach {
+    use super::talk;
+    use std::path::Path;
+    use std::time::Duration;
+
+    fn ask(pipe: &str, host: &str, method: &str, path: &str) -> Option<(u16, String)> {
+        let pipe = (0..5).find_map(|_| {
+            std::fs::OpenOptions::new().read(true).write(true).open(pipe).ok().or_else(|| {
+                std::thread::sleep(Duration::from_millis(60));
+                None
+            })
+        })?;
+        talk(pipe, host, method, path)
+    }
+
+    pub fn docker(method: &str, path: &str) -> Option<(u16, String)> {
+        ask(r"\\.\pipe\docker_engine", "docker", method, path)
+    }
+
+    pub fn has_docker() -> bool {
+        Path::new(r"C:\Program Files\Docker\Docker\Docker Desktop.exe").is_file()
+    }
+
+    pub fn has_tailscale() -> bool {
+        Path::new(r"C:\Program Files\Tailscale\tailscaled.exe").is_file()
+    }
+
+    pub fn tailscale() -> Option<String> {
+        const PIPE: &str = r"\\.\pipe\ProtectedPrefix\Administrators\Tailscale\tailscaled";
+        ask(PIPE, "local-tailscaled.sock", "GET", "/localapi/v0/status").map(|(_, body)| body)
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod reach {
+    use super::talk;
+    use std::os::unix::net::UnixStream;
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    fn ask(socket: &Path, host: &str, method: &str, path: &str) -> Option<(u16, String)> {
+        let to = UnixStream::connect(socket).ok()?;
+        to.set_read_timeout(Some(Duration::from_secs(20))).ok()?;
+        talk(to, host, method, path)
+    }
+
+    /// Docker Desktop, OrbStack, Colima, and whatever set up the usual place.
+    fn sockets() -> [PathBuf; 4] {
+        let home = crate::config::home();
+        [
+            home.join(".docker/run/docker.sock"),
+            home.join(".orbstack/run/docker.sock"),
+            home.join(".colima/default/docker.sock"),
+            "/var/run/docker.sock".into(),
+        ]
+    }
+
+    pub fn docker(method: &str, path: &str) -> Option<(u16, String)> {
+        sockets().iter().filter(|s| s.exists()).find_map(|s| ask(s, "docker", method, path))
+    }
+
+    pub fn has_docker() -> bool {
+        Path::new("/Applications/Docker.app").is_dir()
+    }
+
+    /// The Mac app answers only through its own command line.
+    fn command() -> Option<&'static Path> {
+        ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"]
+            .into_iter()
+            .map(Path::new)
+            .find(|p| p.is_file())
+    }
+
+    pub fn has_tailscale() -> bool {
+        command().is_some()
+    }
+
+    pub fn tailscale() -> Option<String> {
+        let own = Path::new("/var/run/tailscaled.socket");
+        if own.exists() {
+            if let Some((200, body)) = ask(own, "local-tailscaled.sock", "GET", "/localapi/v0/status") {
+                return Some(body);
+            }
+        }
+        let out = std::process::Command::new(command()?).args(["status", "--json"]).env("TAILSCALE_BE_CLI", "1").output().ok()?;
+        String::from_utf8(out.stdout).ok()
+    }
 }
 
 fn health(state: &str, status: &str) -> Health {
@@ -40,8 +118,8 @@ fn health(state: &str, status: &str) -> Health {
 }
 
 fn docker() -> Docker {
-    let installed = Path::new(r"C:\Program Files\Docker\Docker\Docker Desktop.exe").is_file();
-    let Some((200, body)) = docker_ask("GET", "/containers/json?all=1") else {
+    let installed = reach::has_docker();
+    let Some((200, body)) = reach::docker("GET", "/containers/json?all=1") else {
         return Docker { installed, ..Default::default() };
     };
     let mut containers: Vec<Container> = serde_json::from_str::<Vec<Value>>(&body)
@@ -61,7 +139,7 @@ fn docker() -> Docker {
 pub fn restart(id: String) {
     super::spawn("restart", move || {
         if id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
-            docker_ask("POST", &format!("/containers/{id}/restart"));
+            reach::docker("POST", &format!("/containers/{id}/restart"));
         }
         state::put(Topic::Docker, docker(), |s| &mut s.docker);
         state::announce(Topic::Docker); // even when nothing changed, so the button stops saying "Restarting"
@@ -69,11 +147,10 @@ pub fn restart(id: String) {
 }
 
 fn tailnet() -> Tailnet {
-    const PIPE: &str = r"\\.\pipe\ProtectedPrefix\Administrators\Tailscale\tailscaled";
-    if !Path::new(r"C:\Program Files\Tailscale\tailscaled.exe").is_file() {
+    if !reach::has_tailscale() {
         return Tailnet::default();
     }
-    let answer = ask(PIPE, "local-tailscaled.sock", "GET", "/localapi/v0/status").and_then(|(_, b)| serde_json::from_str::<Value>(&b).ok());
+    let answer = reach::tailscale().and_then(|b| serde_json::from_str::<Value>(&b).ok());
     let Some(v) = answer else { return Tailnet { installed: true, ..Default::default() } };
     let mut peers: Vec<Peer> = v["Peer"]
         .as_object()
@@ -87,7 +164,7 @@ fn tailnet() -> Tailnet {
     Tailnet { installed: true, on: v["BackendState"] == "Running", ip: v["Self"]["TailscaleIPs"][0].as_str().unwrap_or("").into(), peers }
 }
 
-fn reach(host: &str, port: u16, limit: Duration) -> Option<u64> {
+fn dial(host: &str, port: u16, limit: Duration) -> Option<u64> {
     let address = (host, port).to_socket_addrs().ok()?.find(|a| a.is_ipv4())?;
     let started = Instant::now();
     TcpStream::connect_timeout(&address, limit).ok()?;
@@ -99,7 +176,7 @@ fn servers(misses: &mut HashMap<String, u32>) -> Vec<Server> {
         .servers
         .into_iter()
         .map(|s| {
-            let ms = reach(&s.host, s.port, Duration::from_secs(3));
+            let ms = dial(&s.host, s.port, Duration::from_secs(3));
             let missed = misses.entry(format!("{}:{}", s.host, s.port)).or_default();
             *missed = if ms.is_some() { 0 } else { *missed + 1 };
             // One missed answer is noise. Two in a row means it is down.
@@ -118,15 +195,20 @@ fn servers(misses: &mut HashMap<String, u32>) -> Vec<Server> {
 pub fn watch() {
     super::spawn("local services", || loop {
         state::put(Topic::Docker, docker(), |s| &mut s.docker);
-        let up = config::get().services.iter().map(|s| reach("127.0.0.1", s.port, Duration::from_millis(250)).is_some()).collect();
+        let up = config::get().services.iter().map(|s| dial("127.0.0.1", s.port, Duration::from_millis(250)).is_some()).collect();
         state::put(Topic::Services, up, |s| &mut s.services);
         std::thread::sleep(Duration::from_secs(5));
     });
     super::spawn("servers", || {
         let mut misses = HashMap::new();
+        let mut round = 0u32;
         loop {
             state::put(Topic::Remote, servers(&mut misses), |s| &mut s.servers);
-            state::put(Topic::Remote, tailnet(), |s| &mut s.tailnet);
+            // On a Mac this starts a program, so it is asked less often.
+            if cfg!(windows) || round % 5 == 0 {
+                state::put(Topic::Remote, tailnet(), |s| &mut s.tailnet);
+            }
+            round = round.wrapping_add(1);
             std::thread::sleep(Duration::from_secs(12));
         }
     });
