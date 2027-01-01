@@ -1,4 +1,7 @@
 //! The piece of wallpaper that a bar covers, made into its glass. It is read once, on a worker, and kept small.
+//!
+//! macOS keeps what it needed to decode a large picture, 32 MB and more on an Intel Mac, for as long as the program
+//! runs. So the bar starts itself a second time to read the wallpaper, and that one ends as soon as it has answered.
 use crate::config::Material;
 #[cfg(feature = "demo")]
 use crate::draw::image_of;
@@ -87,8 +90,57 @@ fn tone(p: [f32; 3]) -> [f32; 3] {
     p.map(|v| 0.38 * (grey + (v - grey) * SATURATION).clamp(0.0, 1.0).powf(0.60))
 }
 
+/// What the second process is started with, before the wallpaper's path and the numbers `wall` needs.
+pub const READ: &str = "--read-wallpaper";
+
+impl Wall {
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(12 + self.pixels.len());
+        out.extend((self.w as u32).to_le_bytes());
+        out.extend((self.h as u32).to_le_bytes());
+        out.extend(self.brightness.to_le_bytes());
+        out.extend(&self.pixels);
+        out
+    }
+
+    fn from_bytes(mut all: Vec<u8>) -> Option<Wall> {
+        let word = |i: usize| all.get(i..i + 4)?.try_into().ok();
+        let (w, h) = (u32::from_le_bytes(word(0)?) as usize, u32::from_le_bytes(word(4)?) as usize);
+        let brightness = f32::from_le_bytes(word(8)?);
+        all.drain(..12);
+        let whole = w > 0 && h > 0 && w.checked_mul(h)?.checked_mul(4)? == all.len();
+        whole.then_some(Wall { w, h, pixels: all, brightness })
+    }
+}
+
+/// The second process: reads the wallpaper that `args` name and writes it out.
+pub fn answer(args: &[String]) -> Option<()> {
+    use std::io::Write;
+    let [path, dark, numbers @ ..] = args else { return None };
+    let numbers: Vec<f32> = numbers.iter().map_while(|n| n.parse().ok()).collect();
+    let [w, h, strip, k, clear] = numbers[..] else { return None };
+    let material = if clear == 1.0 { Material::Clear } else { Material::Frosted };
+    let wall = make(&Source::File(path.into(), dark == "1"), (w, h), strip, k, material)?;
+    std::io::stdout().write_all(&wall.to_bytes()).ok()
+}
+
 /// The wallpaper behind the top `strip` pixels of a `screen`, both in device pixels, as this material shows it.
 pub fn wall(source: &Source, screen: (f32, f32), strip: f32, k: f32, material: Material) -> Option<Wall> {
+    let ask = || {
+        #[cfg_attr(not(feature = "demo"), allow(irrefutable_let_patterns))]
+        let Source::File(path, dark) = source
+        else {
+            return None;
+        };
+        let numbers = [screen.0, screen.1, strip, k, f32::from(u8::from(material == Material::Clear))];
+        let mut second = std::process::Command::new(std::env::current_exe().ok()?);
+        second.arg(READ).arg(path).arg(if *dark { "1" } else { "0" }).args(numbers.map(|n| n.to_string()));
+        Wall::from_bytes(second.output().ok()?.stdout)
+    };
+    ask().or_else(|| make(source, screen, strip, k, material))
+}
+
+fn make(source: &Source, screen: (f32, f32), strip: f32, k: f32, material: Material) -> Option<Wall> {
     let clear = material == Material::Clear;
     // Glass is blurred so much that a small picture holds all there is to see.
     let by = if clear { 1.0 } else { 4.0 * k };
@@ -132,6 +184,16 @@ mod tests {
         let edge: Vec<[f32; 3]> = (0..16 * 4).map(|i| [if i % 16 < 8 { 0.0 } else { 1.0 }; 3]).collect();
         let soft = blur(&edge, 16, 4, 2.0);
         assert!(soft[..16].windows(2).all(|p| p[0][0] <= p[1][0] + 1e-5) && soft[7][0] > 0.2 && soft[8][0] < 0.8);
+    }
+
+    #[test]
+    fn a_wall_survives_the_way_between_two_processes() {
+        let wall = Wall { w: 2, h: 1, pixels: vec![1, 2, 3, 255, 4, 5, 6, 255], brightness: 0.25 };
+        let back = Wall::from_bytes(wall.to_bytes()).unwrap();
+        assert_eq!((back.w, back.h, back.brightness, back.pixels), (2, 1, 0.25, wall.pixels.clone()));
+        let mut cut = wall.to_bytes();
+        cut.pop();
+        assert!(Wall::from_bytes(cut).is_none() && Wall::from_bytes(vec![]).is_none());
     }
 
     #[test]

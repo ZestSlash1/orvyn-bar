@@ -35,6 +35,10 @@ fn quit_running() {
 pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |flag: &str| args.iter().any(|a| a == flag);
+    if let Some((crate::image::READ, rest)) = args.split_first().map(|(a, rest)| (a.as_str(), rest)) {
+        crate::image::answer(rest);
+        return;
+    }
     #[cfg(feature = "demo")]
     if let Some(start) = crate::demo::start(&args) {
         return app::run(start);
