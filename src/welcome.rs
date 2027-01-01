@@ -229,7 +229,8 @@ impl Card {
                 VK_DOWN => return self.step(1),
                 VK_UP => return self.step(-1),
                 VK_RETURN | VK_SPACE => {
-                    let chosen = self.sheet.selected().and_then(|i| self.sheet.act(i));
+                    // The pointer may rest on something by chance, where the file was opened. That does not count.
+                    let chosen = self.sheet.selected().filter(|_| self.by_keys).and_then(|i| self.sheet.act(i));
                     return self.perform(chosen.unwrap_or(Act::Setup(Setup::Install)));
                 }
                 _ => {}
