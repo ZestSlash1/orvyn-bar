@@ -1,13 +1,26 @@
 # Settings
 
-Everything is in one file: `%APPDATA%\Orvyn Bar\config.json` on Windows, `~/Library/Application Support/Orvyn
-Bar/config.json` on a Mac. The quickest way there is the Orb menu, **Edit Bar
-Settings…** The bar reads the file again a moment after you save it.
+Open the Orb menu and choose **Bar Settings…**, or press **All Settings…** in the control centre. Everything there is
+saved as you go:
+
+- **General:** opening at login, a bar on every display, Claude Code, the material and the light.
+- **Apps:** add one from the list of apps on this computer, put them in order, choose a picture.
+- **Servers:** paste an address such as `https://example.com:8443/status`, and the lines beside it fill themselves in.
+- **Services:** programs on this computer that listen on a port.
+- **Menus:** choose an app, then an entry. For its shortcut, press the line and then the keys.
+
+The keyboard alone is enough: Tab and the arrows move, Enter goes on to the next line, Esc goes back.
+
+## The file
+
+The window writes one file, which you can also change by hand: `%APPDATA%\Orvyn Bar\config.json` on Windows,
+`~/Library/Application Support/Orvyn Bar/config.json` on a Mac. **Open the Settings File** under **General** leads there.
+The bar reads it again a moment after you save it.
 
 To make a portable copy, put a `config.json` beside the program. That one then wins.
 
 Anything missing or misspelled falls back to its default. If the file is not valid JSON, the bar runs on defaults and
-leaves your file as it is.
+leaves your file as it is. The window keeps whatever it does not know.
 
 ```json
 {
@@ -68,7 +81,7 @@ each title is a menu, and each entry is a label with a shortcut. A title that al
 is added before **Window**. A label starting with `-` draws a line.
 
 Shortcuts are joined with `+`: `ctrl`, `shift`, `alt`, `win`, a letter or digit, `f1` to `f24`, `left`, `right`, `up`,
-`down`, `home`, `end`, `plus`, `minus`, `tick`, `dot`, `tab`, `enter`, `del`, `esc`. Four entries act on the window instead:
+`down`, `home`, `end`, `plus`, `minus`, `tick`, `dot`, `comma`, `slash`, `space`, `tab`, `enter`, `del`, `esc`. Four entries act on the window instead:
 `!minimise`, `!zoom`, `!close` and `!quit`.
 
 On a Mac there is also `cmd`, which is the same as `win`, and the function keys end at `f20`.

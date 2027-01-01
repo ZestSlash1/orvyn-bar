@@ -5,7 +5,10 @@ use windows::core::{w, GUID, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{ERROR_SUCCESS, PROPERTYKEY};
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Registry::*;
-use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
+use windows::Win32::UI::Shell::{
+    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2, SHCreateItemFromParsingName, SHGetKnownFolderItem,
+    KF_FLAG_DEFAULT, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Usage {
@@ -101,8 +104,9 @@ fn listed(id: &str) -> Option<(String, String)> {
     }
 }
 
-/// Turns a record's id into something that can be started and recognised.
-fn resolve(id: &str) -> Option<AppEntry> {
+/// Turns a record's id into something that can be started and recognised. `strict` leaves out what belongs to Windows
+/// itself, which a person uses a lot without wanting it on the bar.
+fn resolve(id: &str, strict: bool) -> Option<AppEntry> {
     let folders = [
         ("{6D809377-6AF0-444B-8957-A3773F02200E}", "%ProgramFiles%"),
         ("{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}", "%ProgramFiles(x86)%"),
@@ -136,7 +140,9 @@ fn resolve(id: &str) -> Option<AppEntry> {
         "snippingtool",
     ];
     let lower = id.to_lowercase();
-    if boring.iter().any(|b| lower.contains(b)) || lower.contains("\\temp\\") || lower.contains("\\downloads\\") {
+    let never = ["unins", "setup", "orvyn"];
+    let dull = |text: &str| if strict { boring.iter().any(|b| text.contains(b)) } else { never.iter().any(|b| text.contains(b)) };
+    if dull(&lower) || strict && (lower.contains("\\temp\\") || lower.contains("\\downloads\\")) {
         return None;
     }
     if let (Some((package, _)), false) = (id.split_once('!'), id.contains('\\')) {
@@ -152,7 +158,7 @@ fn resolve(id: &str) -> Option<AppEntry> {
     }
     if !id.contains('\\') {
         // A desktop app that named itself, as Edge and many others do.
-        let (name, exe) = listed(id).filter(|(_, exe)| exe.ends_with(".exe") && !boring.iter().any(|b| exe.contains(b)))?;
+        let (name, exe) = listed(id).filter(|(_, exe)| exe.ends_with(".exe") && !dull(exe))?;
         return Some(AppEntry { name, exe, launch: format!("shell:AppsFolder\\{id}"), ..Default::default() });
     }
     let mut path = id.to_string();
@@ -174,12 +180,59 @@ pub fn favourites(count: usize) -> Vec<AppEntry> {
     let mut all: Vec<(f64, Usage)> = records().into_iter().map(|u| (rank(&u), u)).filter(|(r, _)| *r > 0.0).collect();
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut out: Vec<AppEntry> = Vec::new();
-    for app in all.iter().filter_map(|(_, u)| resolve(&u.id)) {
+    for app in all.iter().filter_map(|(_, u)| resolve(&u.id, true)) {
         if out.len() == count {
             break;
         }
         if !out.iter().any(|o| o.exe == app.exe || o.name == app.name) {
             out.push(app);
+        }
+    }
+    out
+}
+
+/// Every app in the Start menu, by its id there and its name.
+fn start_menu() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let _ = (|| -> windows::core::Result<()> {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
+            let all: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
+            let text = |item: &IShellItem, which| -> windows::core::Result<String> {
+                let text: PWSTR = item.GetDisplayName(which)?;
+                let s = text.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(text.as_ptr() as *const _));
+                Ok(s)
+            };
+            loop {
+                let mut next = [None];
+                if all.Next(&mut next, None).is_err() {
+                    break;
+                }
+                let [Some(item)] = next else { break };
+                if let (Ok(id), Ok(name)) = (text(&item, SIGDN_PARENTRELATIVEPARSING), text(&item, SIGDN_NORMALDISPLAY)) {
+                    out.push((id, name));
+                }
+            }
+        }
+        Ok(())
+    })();
+    out
+}
+
+/// The apps on this PC: the ones used most, then all others by name.
+pub fn installed() -> Vec<AppEntry> {
+    let mut out = favourites(8);
+    let mut all: Vec<AppEntry> = start_menu()
+        .into_iter()
+        .filter_map(|(id, name)| Some(AppEntry { name, ..resolve(&id, false)? }))
+        .filter(|a| !a.name.to_lowercase().starts_with("uninstall"))
+        .collect();
+    all.sort_by_key(|a| a.name.to_lowercase());
+    for a in all {
+        if !out.iter().any(|o| o.launch == a.launch || o.name == a.name) {
+            out.push(a);
         }
     }
     out
@@ -203,10 +256,10 @@ mod tests {
     /// Edge comes with Windows and names itself, so it stands for every app that does.
     #[test]
     fn apps_that_name_themselves_are_found() {
-        let Some(edge) = resolve("MSEdge") else { return eprintln!("no Edge here") };
+        let Some(edge) = resolve("MSEdge", true) else { return eprintln!("no Edge here") };
         assert_eq!((edge.exe.as_str(), edge.launch.as_str()), ("msedge.exe", "shell:AppsFolder\\MSEdge"));
         assert!(edge.name.contains("Edge"));
-        assert!(resolve("Nobody.Has.This.App").is_none());
+        assert!(resolve("Nobody.Has.This.App", true).is_none());
     }
 
     /// Prints what this PC's first start would pick: `cargo test picks -- --ignored --nocapture`
@@ -218,11 +271,23 @@ mod tests {
         }
     }
 
+    /// What the settings window offers here, and how long that takes: `cargo test offers -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn offers() {
+        let started = std::time::Instant::now();
+        let all = installed();
+        println!("{} apps in {:?}", all.len(), started.elapsed());
+        for a in all {
+            println!("{:34} {:34} {}", a.name, a.exe, a.launch);
+        }
+    }
+
     #[test]
     fn store_apps_are_recognised_by_package() {
-        let a = resolve("Contoso.Notes_8wekyb3d8bbwe!App").unwrap();
+        let a = resolve("Contoso.Notes_8wekyb3d8bbwe!App", true).unwrap();
         assert_eq!((a.name.as_str(), a.exe.as_str()), ("Notes", "contoso.notes_"));
         assert_eq!(a.launch, "shell:AppsFolder\\Contoso.Notes_8wekyb3d8bbwe!App");
-        assert!(resolve("C:\\Users\\x\\Downloads\\thing-setup.exe").is_none());
+        assert!(resolve("C:\\Users\\x\\Downloads\\thing-setup.exe", true).is_none());
     }
 }

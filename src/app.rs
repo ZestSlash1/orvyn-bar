@@ -3,13 +3,15 @@ use crate::act::{Act, Power, WindowAct};
 use crate::bar::{Bar, Desk, Id, Panel, Strip, HEIGHT, SPILL};
 use crate::config::{self, Config, Light, Material};
 use crate::draw::Gfx;
+use crate::field::Step;
 use crate::panels::{self, Local};
+use crate::settings::{self, Do, Then};
 use crate::sheet::{Open, Sheet};
 use crate::sources::{self, homelab, sound, Controls};
 use crate::state::{self, Topic};
 use crate::theme::Theme;
-use crate::window::{self, Display, Kind, Message, Waiter, WM_BEHIND, WM_CHANGED, WM_DEMO, WM_FRONT};
-use crate::{appbar, apps, format, image, setup};
+use crate::window::{self, Display, Held, Kind, Message, Waiter, WM_BEHIND, WM_CHANGED, WM_DEMO, WM_FRONT};
+use crate::{appbar, apps, clipboard, format, forms, image, setup};
 use serde_json::json;
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::{w, Result, BOOL, PCWSTR};
@@ -32,6 +34,7 @@ const SECOND: usize = 2;
 const CLOSED: usize = 3;
 const REARRANGE: usize = 4;
 const QUIET: usize = 5;
+const CARET: usize = 6;
 
 /// Milliseconds between steps of the light. 30 a second looks continuous at the speed it turns.
 const BEAT: u32 = 33;
@@ -90,6 +93,15 @@ pub struct App {
     /// Last place of the pointer in the sheet, because Windows also reports moves that did not happen.
     at: (i32, i32),
     dragging: bool,
+    /// A press in a field is still down, so moving marks letters.
+    marking: bool,
+    /// The last press in a field: when, and between which letters. Two close together mark a word.
+    pressed: Option<(Instant, usize)>,
+    /// The selection came from the keys, so Enter is meant for it and not for the field.
+    by_keys: bool,
+    caret_on: bool,
+    /// The first half of a letter that Windows sends in two.
+    half: Option<u16>,
     waiter: Waiter,
     beat: Instant,
     t: f32,
@@ -108,7 +120,7 @@ fn setting_on(key: PCWSTR, name: PCWSTR) -> bool {
 }
 
 /// Whether Windows blurs what is behind windows, and whether it should move things.
-fn look_at_effects() -> (bool, bool) {
+pub fn look_at_effects() -> (bool, bool) {
     let glass = setting_on(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("EnableTransparency"));
     let mut moves = BOOL::from(true);
     unsafe {
@@ -136,10 +148,6 @@ fn clock(t: &SYSTEMTIME) -> String {
 
 fn written() -> Option<SystemTime> {
     std::fs::metadata(config::file()).ok()?.modified().ok()
-}
-
-fn is_down(key: VIRTUAL_KEY) -> bool {
-    unsafe { GetKeyState(key.0 as i32) < 0 }
 }
 
 impl App {
@@ -175,6 +183,11 @@ impl App {
             over: None,
             at: (-1, -1),
             dragging: false,
+            marking: false,
+            pressed: None,
+            by_keys: false,
+            caret_on: false,
+            half: None,
             waiter: Waiter::new()?,
             beat: Instant::now(),
             t: 0.0,
@@ -244,7 +257,9 @@ impl App {
         if now == self.displays && !self.bars.is_empty() {
             return Ok(());
         }
-        if self.sheet.open.is_some() {
+        // A panel stays open while its own display does.
+        let under = self.sheet.open.as_ref().map(|o| o.display);
+        if under.is_some_and(|i| now.get(i) != self.displays.get(i)) {
             self.close_now()?;
         }
         self.take_down();
@@ -270,7 +285,16 @@ impl App {
                 let _ = ShowWindow(b.view, SW_SHOWNOACTIVATE);
             }
         }
+        // The new bars lie on top of it otherwise.
+        if let Some(o) = &self.sheet.open {
+            self.put_sheet(o.display);
+        }
         Ok(())
+    }
+
+    fn put_sheet(&self, display: usize) {
+        let b = &self.bars[display];
+        window::place(self.sheet.hwnd, RECT { top: b.screen.top + (HEIGHT * b.k).round() as i32, ..b.screen });
     }
 
     /// Clear has no surface of its own, so its text colour depends on the wallpaper. Reading that takes a moment,
@@ -380,11 +404,7 @@ impl App {
             }
         }
         if self.polls % 4 == 1 {
-            let open: Vec<(String, String)> = all.iter().map(|w| apps::exe_of(apps::h(*w))).collect();
-            let on: Vec<bool> =
-                self.facts.config.apps.iter().map(|a| open.iter().any(|(exe, path)| apps::is_app(&a.exe, exe, path))).collect();
-            if on != self.facts.running {
-                self.facts.running = on;
+            if self.look_at_running(&all) {
                 self.refresh()?;
             }
             if written() != self.settings_written {
@@ -402,6 +422,15 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    /// Which of the apps on the bar have a window. Returns whether that is news.
+    fn look_at_running(&mut self, all: &[isize]) -> bool {
+        let open: Vec<(String, String)> = all.iter().map(|w| apps::exe_of(apps::h(*w))).collect();
+        let on: Vec<bool> = self.facts.config.apps.iter().map(|a| open.iter().any(|(exe, path)| apps::is_app(&a.exe, exe, path))).collect();
+        let news = on != self.facts.running;
+        self.facts.running = on;
+        news
     }
 
     fn next_second(&self) {
@@ -432,15 +461,24 @@ impl App {
         Ok(())
     }
 
+    /// Someone else changed the settings file.
     fn new_settings(&mut self) -> Result<()> {
+        config::look(|v| self.local.editor.start_over(v));
+        self.apply_settings()?;
+        self.update_panel()
+    }
+
+    fn apply_settings(&mut self) -> Result<()> {
         self.facts.config = config::get();
         self.settings_written = written();
-        self.facts.running.clear();
-        self.polls = 0;
+        if self.demo.is_none() {
+            self.look_at_running(&apps::windows());
+            homelab::look_again();
+        }
+        self.facts.running.resize(self.facts.config.apps.len(), false);
         self.measure_wallpaper();
         self.arrange()?;
-        self.refresh()?;
-        self.update_panel()
+        self.refresh()
     }
 
     // ---------- Showing ----------
@@ -473,6 +511,9 @@ impl App {
         if self.open_at() == Some((panel, display)) {
             return self.close();
         }
+        if panel != Panel::Settings {
+            self.leave_settings()?;
+        }
         (self.local.month, self.local.confirming, self.local.show_stopped) = (0, None, false);
         self.local.restarting.clear();
         self.look_closer();
@@ -485,7 +526,7 @@ impl App {
         let fresh = self.sheet.open.as_ref().is_none_or(|o| o.display != display) || self.sheet.closing;
         self.sheet.show(&self.g, theme, k, Open { panel, from: id, display, anchor: b.anchor(id) }, page, room)?;
         if fresh {
-            window::place(self.sheet.hwnd, RECT { top: r.top + (HEIGHT * k).round() as i32, ..r });
+            self.put_sheet(display);
             if self.demo.is_none() {
                 apps::bring_forward(self.sheet.hwnd);
             }
@@ -496,6 +537,7 @@ impl App {
 
     fn close(&mut self) -> Result<()> {
         if self.showing().is_some() {
+            self.leave_settings()?;
             self.sheet.close(&self.g)?;
             self.dragging = false;
             unsafe { SetTimer(Some(self.main), CLOSED, 150, None) };
@@ -506,6 +548,10 @@ impl App {
 
     /// Ends the closing: the window goes, and the keyboard returns to where it was.
     fn close_now(&mut self) -> Result<()> {
+        if self.showing() == Some(Panel::Settings) {
+            config::edit(|v| self.local.editor.leave(v));
+            self.facts.config = config::get();
+        }
         unsafe {
             let _ = KillTimer(Some(self.main), CLOSED);
             let had_keys = GetForegroundWindow() == self.sheet.hwnd;
@@ -546,6 +592,10 @@ impl App {
                         once(QUIET);
                         self.facts.loud_until = None;
                         return self.refresh();
+                    }
+                    CARET if self.local.editor.is_writing() && self.showing() == Some(Panel::Settings) => {
+                        self.caret_on = !self.caret_on;
+                        return self.sheet.show_caret(self.caret_on);
                     }
                     id => once(id),
                 }
@@ -599,6 +649,9 @@ impl App {
             self.local.restarting.clear();
         }
         self.refresh()?;
+        if has(Topic::Found) {
+            self.local.editor.take_found();
+        }
         let needs = match self.showing() {
             Some(Panel::Orvyn) => has(Topic::Agents) || has(Topic::Remote) || has(Topic::Docker),
             Some(Panel::Agents) => has(Topic::Agents),
@@ -608,6 +661,7 @@ impl App {
             Some(Panel::Network) => has(Topic::Network) || has(Topic::Remote),
             Some(Panel::Battery) => has(Topic::Battery),
             Some(Panel::Sound) => has(Topic::Sound) || has(Topic::Media),
+            Some(Panel::Settings) => has(Topic::Remote) || has(Topic::Services) || has(Topic::Found),
             _ => false,
         };
         if needs {
@@ -638,9 +692,9 @@ impl App {
                 }
                 let desk = self.facts.desk(i, open);
                 self.bars[i].point(&self.g, x, &desk)?;
-                // With a panel open, moving along the bar goes from panel to panel.
+                // With a panel open, moving along the bar goes from panel to panel. The settings are there to stay.
                 if let (Some((panel, at)), Some(id)) = (open, self.bars[i].hit(x)) {
-                    if at == i && id.panel().is_some_and(|p| p != panel) {
+                    if at == i && panel != Panel::Settings && id.panel().is_some_and(|p| p != panel) {
                         return self.open(id, i);
                     }
                 }
@@ -692,25 +746,37 @@ impl App {
             WM_MOUSEMOVE => {
                 if std::mem::replace(&mut self.at, m.at()) != m.at() {
                     self.track(m.hwnd);
+                    if self.marking {
+                        return self.mark_to(x);
+                    }
                     let hit = self.sheet.hit(x, y);
+                    window::point_at_text(self.sheet.is_on_text(hit));
+                    self.by_keys = false;
                     if hit != self.sheet.selected() {
                         return self.sheet.select(&self.g, hit);
                     }
                 }
             }
-            WM_MOUSELEAVE => return self.sheet.select(&self.g, None),
+            WM_MOUSELEAVE => {
+                window::point_at_text(false);
+                return self.sheet.select(&self.g, None);
+            }
             WM_LBUTTONDOWN if !self.sheet.covers(x, y) => return self.close(),
             WM_LBUTTONDOWN => {
                 self.sheet.pressed(true)?;
-                if self.sheet.hit(x, y).and_then(|i| self.sheet.act(i)) == Some(Act::Volume) {
-                    self.dragging = true;
-                    unsafe { SetCapture(m.hwnd) };
-                    return self.set_volume(x);
+                match self.sheet.hit(x, y).and_then(|i| self.sheet.act(i)) {
+                    Some(Act::Volume) => {
+                        self.dragging = true;
+                        unsafe { SetCapture(m.hwnd) };
+                        return self.set_volume(x);
+                    }
+                    Some(Act::Settings(Do::Field(i))) => return self.press_field(i, x, &m),
+                    _ => {}
                 }
             }
             WM_LBUTTONUP => {
                 self.sheet.pressed(false)?;
-                if std::mem::take(&mut self.dragging) {
+                if std::mem::take(&mut self.dragging) || std::mem::take(&mut self.marking) {
                     unsafe {
                         let _ = ReleaseCapture();
                     }
@@ -725,13 +791,256 @@ impl App {
                     return self.sheet.wheel(&self.g, m.wheel());
                 }
             }
-            WM_KEYDOWN => return self.key(VIRTUAL_KEY(m.w.0 as u16)),
+            WM_KEYDOWN | WM_SYSKEYDOWN => return self.key(VIRTUAL_KEY(m.w.0 as u16), m.held),
+            WM_CHAR => return self.letter(m.w.0 as u16),
             _ => {}
         }
         Ok(())
     }
 
-    fn key(&mut self, key: VIRTUAL_KEY) -> Result<()> {
+    // ---------- The settings window ----------
+    fn in_settings(&mut self, d: Do) -> Result<()> {
+        let display = self.open_at().map_or(self.facts.front_display, |o| o.1);
+        let opening = self.showing() != Some(Panel::Settings);
+        let (then, changed) = config::edit(|v| self.local.editor.act(d, v));
+        if !opening {
+            return self.settled(then, changed);
+        }
+        self.look_around();
+        self.open(Id::Panel(Panel::Settings), display)?;
+        self.show_caret()
+    }
+
+    /// Shows what a press, a letter or a key in the settings did.
+    fn settled(&mut self, then: Then, changed: bool) -> Result<()> {
+        if changed {
+            self.apply_settings()?;
+        }
+        match then {
+            Then::Nothing => {}
+            Then::Changed => self.update_panel()?,
+            Then::Close => return self.close(),
+            Then::Turned => {
+                self.look_around();
+                self.by_keys = false;
+                let Some((panel, display)) = self.open_at() else { return Ok(()) };
+                self.look_closer();
+                let theme = self.facts.theme(display);
+                let page = panels::build(&self.g, theme, panel, &state::read(), &self.facts.config, &self.local);
+                self.sheet.turn(&self.g, theme, page)?;
+            }
+        }
+        self.show_caret()
+    }
+
+    /// What the page that opens needs to know about this PC.
+    fn look_around(&mut self) {
+        let e = &mut self.local.editor;
+        #[cfg(feature = "demo")]
+        if self.demo.is_some() {
+            return crate::demo::look_around(e);
+        }
+        if e.is_looking() {
+            settings::look_for_apps();
+        }
+        if e.tab == settings::Tab::Menus {
+            e.programs = apps::programs();
+        }
+    }
+
+    /// Keeps what was typed when the settings window goes away.
+    fn leave_settings(&mut self) -> Result<()> {
+        if self.showing() != Some(Panel::Settings) {
+            return Ok(());
+        }
+        window::point_at_text(false);
+        self.marking = false;
+        if config::edit(|v| self.local.editor.leave(v)).1 {
+            self.apply_settings()?;
+        }
+        Ok(())
+    }
+
+    /// The caret stands still while someone types, then blinks as the person has set it.
+    fn show_caret(&mut self) -> Result<()> {
+        self.caret_on = self.showing() == Some(Panel::Settings) && self.local.editor.is_writing();
+        let rhythm = unsafe { GetCaretBlinkTime() };
+        if self.caret_on && (1..5000).contains(&rhythm) {
+            unsafe { SetTimer(Some(self.main), CARET, rhythm, None) };
+        }
+        if let (true, Some(r), Some((_, display))) = (self.caret_on, self.sheet.caret(), self.open_at()) {
+            let k = self.bars[display].k;
+            let at = |v: f32| (v * k).round() as i32;
+            let r = RECT { left: at(r.x), top: at(r.y), right: at(r.x + r.w), bottom: at(r.y + r.h) };
+            window::place_input_method(self.sheet.hwnd, r);
+        }
+        self.sheet.show_caret(self.caret_on)
+    }
+
+    /// After a field or its caret changed.
+    fn wrote(&mut self) -> Result<()> {
+        if std::mem::take(&mut self.by_keys) {
+            self.sheet.select(&self.g, None)?;
+        }
+        self.update_panel()?;
+        self.show_caret()
+    }
+
+    fn letter(&mut self, unit: u16) -> Result<()> {
+        let pair = match (self.half.take(), unit) {
+            (_, 0xD800..=0xDBFF) => {
+                self.half = Some(unit);
+                return Ok(());
+            }
+            (Some(first), _) => vec![first, unit],
+            _ => vec![unit],
+        };
+        let text = String::from_utf16_lossy(&pair);
+        let writes = self.showing() == Some(Panel::Settings) && !text.chars().all(char::is_control);
+        if writes && self.local.editor.insert(&text) != Then::Nothing {
+            return self.wrote();
+        }
+        Ok(())
+    }
+
+    /// Between which letters of a line a point is.
+    fn letter_at(&self, line: usize, x: f32) -> Option<usize> {
+        Some(forms::letter_at(&self.g, self.local.editor.lines.get(line)?, self.sheet.along(line, x)?))
+    }
+
+    /// A press in a field: one places the caret, two mark a word, and with Shift it marks up to there.
+    fn press_field(&mut self, i: usize, x: f32, m: &Message) -> Result<()> {
+        let at = self.letter_at(i, x);
+        if self.local.editor.focus != Some(i) {
+            self.in_settings(Do::Field(i))?;
+        }
+        let (Some(at), Some(l)) = (at, self.local.editor.line()) else { return Ok(()) };
+        let quick = unsafe { GetDoubleClickTime() } as u128;
+        if self.pressed.take().is_some_and(|(t, was)| was.abs_diff(at) < 3 && t.elapsed().as_millis() < quick) {
+            l.field.select_word(at);
+        } else {
+            l.field.go(Step::To(at), m.held.shift);
+            (self.pressed, self.marking) = (Some((Instant::now(), at)), true);
+            unsafe { SetCapture(m.hwnd) };
+        }
+        self.wrote()
+    }
+
+    fn mark_to(&mut self, x: f32) -> Result<()> {
+        let Some(at) = self.local.editor.focus.and_then(|i| self.letter_at(i, x)) else { return Ok(()) };
+        match self.local.editor.line() {
+            Some(l) if l.field.caret() != at => l.field.go(Step::To(at), true),
+            _ => return Ok(()),
+        }
+        self.wrote()
+    }
+
+    /// Goes through the window with the keys. A field that is reached this way can be written in at once.
+    fn walk(&mut self, by: isize) -> Result<()> {
+        let e = &self.local.editor;
+        let (focus, finding) = (e.focus, e.place == settings::Place::Find);
+        if let (Some(i), false) = (focus, self.by_keys) {
+            self.sheet.stand_on(&Act::Settings(Do::Field(i)));
+        }
+        self.sheet.step(&self.g, by)?;
+        self.by_keys = true;
+        if let Some(Act::Settings(Do::Field(i))) = self.sheet.selected().and_then(|i| self.sheet.act(i)) {
+            self.by_keys = false;
+            return self.in_settings(Do::Field(i));
+        }
+        // While an app is looked for, letters keep going into the search.
+        if focus.is_some() && !finding {
+            let (_, changed) = config::edit(|v| self.local.editor.blur(v));
+            return self.settled(Then::Changed, changed);
+        }
+        Ok(())
+    }
+
+    /// The keys that mean something of their own in the settings. Returns false for one that does not.
+    fn settings_key(&mut self, key: VIRTUAL_KEY, held: Held) -> Result<bool> {
+        // Alt Gr arrives as Ctrl and Alt together, and types letters.
+        let (command, plain) = (held.ctrl && !held.alt, !held.ctrl && !held.alt && !held.win);
+        let is = |c: u8| command && key.0 == c as u16;
+        let chosen = self.by_keys && self.sheet.selected().is_some();
+        let e = &mut self.local.editor;
+        match key {
+            VK_ESCAPE if plain && e.is_listening() => {
+                e.focus_on(None);
+                self.update_panel()?;
+                return Ok(true);
+            }
+            VK_ESCAPE if plain => {
+                let (then, changed) = config::edit(|v| e.escape(v));
+                self.settled(then, changed)?;
+                return Ok(true);
+            }
+            VK_TAB if plain => {
+                self.walk(if held.shift { -1 } else { 1 })?;
+                return Ok(true);
+            }
+            VK_RETURN if plain && !chosen && e.focus.is_some() => {
+                let (then, changed) = config::edit(|v| e.enter(v));
+                self.settled(then, changed)?;
+                return Ok(true);
+            }
+            _ if e.is_listening() => {
+                if let Some(combo) = apps::combo(key, [held.ctrl, held.shift, held.alt, held.win]) {
+                    let (then, changed) = config::edit(|v| e.hear(&combo, v));
+                    self.settled(then, changed)?;
+                }
+                return Ok(true);
+            }
+            VK_UP | VK_DOWN => {
+                self.walk(if key == VK_UP { -1 } else { 1 })?;
+                return Ok(true);
+            }
+            _ => {}
+        }
+        let Some(l) = e.line() else { return Ok(matches!(key, VK_LEFT | VK_RIGHT)) };
+        let f = &mut l.field;
+        match key {
+            VK_LEFT => f.go(if held.ctrl { Step::WordLeft } else { Step::Left }, held.shift),
+            VK_RIGHT => f.go(if held.ctrl { Step::WordRight } else { Step::Right }, held.shift),
+            VK_HOME => f.go(Step::Start, held.shift),
+            VK_END => f.go(Step::End, held.shift),
+            VK_BACK => {
+                f.remove(if held.ctrl { Step::WordLeft } else { Step::Left });
+            }
+            VK_DELETE => {
+                f.remove(if held.ctrl { Step::WordRight } else { Step::Right });
+            }
+            _ if is(b'A') => f.select_all(),
+            _ if is(b'Z') => {
+                f.undo(held.shift);
+            }
+            _ if is(b'Y') => {
+                f.undo(true);
+            }
+            _ if is(b'V') => {
+                let text = clipboard::paste(self.main).unwrap_or_default();
+                e.insert(text.trim());
+            }
+            _ if is(b'C') || is(b'X') => {
+                if f.selected().is_empty() {
+                    return Ok(true);
+                }
+                clipboard::copy(self.main, f.selected());
+                if is(b'X') {
+                    f.remove(Step::Left);
+                }
+            }
+            VK_RETURN => return Ok(false),
+            // Everything else arrives once more, as a letter.
+            _ => return Ok(true),
+        }
+        self.wrote()?;
+        Ok(true)
+    }
+
+    fn key(&mut self, key: VIRTUAL_KEY, held: Held) -> Result<()> {
+        if self.showing() == Some(Panel::Settings) && self.settings_key(key, held)? {
+            return Ok(());
+        }
         let chosen = self.sheet.selected().and_then(|i| self.sheet.act(i));
         let along = match key {
             VK_LEFT => -1,
@@ -742,7 +1051,7 @@ impl App {
             VK_ESCAPE => self.close(),
             VK_DOWN => self.sheet.step(&self.g, 1),
             VK_UP => self.sheet.step(&self.g, -1),
-            VK_TAB => self.sheet.step(&self.g, if is_down(VK_SHIFT) { -1 } else { 1 }),
+            VK_TAB => self.sheet.step(&self.g, if held.shift { -1 } else { 1 }),
             VK_RETURN | VK_SPACE => match chosen {
                 Some(Act::Volume) => self.perform(Act::Mute),
                 Some(act) => self.perform(act),
@@ -797,7 +1106,9 @@ impl App {
         if !act.stays() && !matches!(act, Act::Keys(_) | Act::Window(_)) {
             self.close()?;
         }
-        if self.demo.is_some() && !matches!(act, Act::Confirm(_) | Act::ShowStopped | Act::Month(_) | Act::Material(_) | Act::Light(_)) {
+        if self.demo.is_some()
+            && !matches!(act, Act::Confirm(_) | Act::ShowStopped | Act::Month(_) | Act::Material(_) | Act::Light(_) | Act::Settings(_))
+        {
             return Ok(());
         }
         match act {
@@ -808,6 +1119,7 @@ impl App {
                 apps::open_or_focus("docker desktop.exe", &config::expand("%ProgramFiles%\\Docker\\Docker\\Docker Desktop.exe"), "")
             }
             Act::EditSettings => apps::shell_open("notepad.exe", &format!("\"{}\"", config::file().display()), ""),
+            Act::Settings(d) => return self.in_settings(d),
             Act::Keys(combo) => return self.in_target(move |_| apps::press(&combo)),
             Act::Window(w) => {
                 return self.in_target(move |target| match w {
@@ -869,7 +1181,8 @@ impl App {
             Act::Light(v) => return self.choose("light", name_in(&Light::ALL, v)),
             Act::AllDisplays => {
                 config::set("all_displays", json!(!self.facts.config.all_displays));
-                return self.new_settings();
+                self.apply_settings()?;
+                return self.update_panel();
             }
             Act::Awake => {
                 self.local.awake = !self.local.awake;
@@ -889,7 +1202,7 @@ impl App {
                 return self.update_panel();
             }
             Act::Mute => self.sound(sound::Command::Mute),
-            Act::Volume => {}
+            Act::Volume | Act::Setup(_) => {}
             Act::Quit => self.done = true,
         }
         Ok(())
@@ -921,7 +1234,9 @@ impl App {
                 return self.choose("light", name);
             }
             3 => self.facts.behind = vec![Some(detail as f32 / 100.0); self.bars.len()],
-            4 => return self.key(VIRTUAL_KEY(detail as u16)),
+            4 => return self.key(VIRTUAL_KEY(detail as u16), Held::default()),
+            6 => return self.perform(Act::Settings(crate::demo::press(detail))),
+            7 => return self.letter(detail as u16),
             // The pointer leaves.
             5 => {
                 self.over = None;

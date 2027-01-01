@@ -24,6 +24,9 @@ pub enum Step {
     Point(f32),
     Leave,
     Key(u16),
+    /// A page of the settings window, by its number in `demo::press`.
+    Settings(isize),
+    Write(&'static str),
     Material(Material),
 }
 
@@ -101,6 +104,24 @@ fn steps() -> Vec<(Step, u32, &'static str)> {
             all.push((Into(vec![2, 3]), 900, "submenu"));
         }
     }
+    // Each page of the settings, and a server that is written in with the keys.
+    all.push((Open(Panel::Settings), 1300, "settings"));
+    for (n, name) in
+        [(1, "settings-apps"), (10, "settings-app"), (6, ""), (5, "settings-find"), (4, "settings-menus"), (7, "settings-menu")]
+    {
+        all.push((Settings(n), 1000, name));
+    }
+    all.extend([
+        (Settings(8), 1000, ""),
+        (Write("Merge Down"), 300, "settings-entry"),
+        (Settings(3), 700, ""),
+        (Settings(2), 700, ""),
+        (Settings(5), 700, ""),
+        (Write("Website"), 200, ""),
+        (Key(36), 200, ""),
+        (Write("https://example.com:8443/status"), 300, "settings-writing"),
+        (Key(36), 900, "settings-servers"),
+    ]);
     all.extend([
         (Open(Panel::Orvyn), 120, "changing-120ms"),
         (Wait, 1200, ""),

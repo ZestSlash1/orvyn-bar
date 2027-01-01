@@ -9,6 +9,7 @@ use crate::draw::rim::Rim;
 use crate::draw::shapes::Kind;
 use crate::draw::{put_on_top, px, scale, take_off, v2, v3, Ease, Frame, Gfx, Ink, Layer, Plate, Rect};
 use crate::page::Page;
+use crate::settings::Do;
 use crate::theme::{Theme, METER};
 use std::collections::HashMap;
 
@@ -40,6 +41,8 @@ struct Dress {
     pages: ContainerVisual,
     scroller: ContainerVisual,
     thumb: SpriteVisual,
+    /// Blinks where the next letter goes.
+    caret: SpriteVisual,
 }
 
 pub struct Sheet {
@@ -55,6 +58,8 @@ pub struct Sheet {
     pub open: Option<Open>,
     pub closing: bool,
     x: f32,
+    /// From the top of its window to the panel.
+    pub gap: f32,
     selected: Option<usize>,
     scroll: f32,
 }
@@ -78,6 +83,7 @@ impl Sheet {
             open: None,
             closing: false,
             x: 0.0,
+            gap: GAP,
             selected: None,
             scroll: 0.0,
         })
@@ -114,10 +120,13 @@ impl Sheet {
             put_on_top(&inner, v)?;
         }
         put_on_top(&inner, &thumb)?;
+        let caret = g.sprite(&g.colour(Ink::hex(0xB9DCFF))?)?;
+        caret.SetOpacity(0.0)?;
+        put_on_top(&inner, &caret)?;
         put_on_top(&self.stage, &root)?;
         let lit = self.open.is_some() && !self.closing;
         rim.light(g, &self.frame, lit, theme.light, false)?;
-        if let Some(old) = self.dress.replace(Dress { theme, k, root: root.clone(), rim, plate, gauges, pages, scroller, thumb }) {
+        if let Some(old) = self.dress.replace(Dress { theme, k, root: root.clone(), rim, plate, gauges, pages, scroller, thumb, caret }) {
             // The new material fades in over the old one, which then leaves.
             g.scalar(&root, h!("Opacity"), Some(0.0), 1.0, 260, 0, Ease::Out)?;
             g.scalar(&old.root, h!("Opacity"), Some(1.0), 0.0, 260, 140, Ease::Out)?;
@@ -136,7 +145,7 @@ impl Sheet {
         let list = matches!(open.panel, Panel::Orvyn | Panel::App | Panel::Menu(_));
         let middle = open.anchor.0 + open.anchor.1 / 2.0;
         let x = if list { open.anchor.0 } else { middle - page.w / 2.0 }.min(room.0 - page.w - 8.0).max(8.0).round();
-        let to = v3(px(x, k), px(GAP, k));
+        let to = v3(px(x, k), px(self.gap, k));
         self.x = x;
         self.open = Some(open);
         self.scroll = 0.0;
@@ -148,25 +157,43 @@ impl Sheet {
             self.stage.StopAnimation(h!("Offset"))?;
             self.stage.SetOffset(to)?;
             // It grows out of the thing that was pressed.
-            self.stage.SetCenterPoint(v3(px(middle - x, k), px(-GAP, k)))?;
+            self.stage.SetCenterPoint(v3(px(middle - x, k), px(-self.gap, k)))?;
             g.vector3(&self.stage, h!("Scale"), Some(scale(0.93)), scale(1.0), 380, 0, Ease::Spring)?;
             g.scalar(&self.stage, h!("Opacity"), Some(0.0), 1.0, 150, 0, Ease::Out)?;
         }
+        self.clear(g)?;
         if let Some(d) = &self.dress {
-            for (layer, parent) in [(self.layer.take(), &d.pages), (self.scroll_layer.take(), &d.scroller)] {
-                if let Some(old) = layer {
-                    g.retire(parent, &old.visual, 110)?;
-                }
-            }
-            for (_, gauge) in self.gauges.drain() {
-                g.retire(&d.gauges, &gauge.root, 110)?;
-            }
             if !morph {
                 d.rim.light(g, &self.frame, false, theme.light, false)?;
             }
             d.rim.light(g, &self.frame, true, theme.light, false)?;
         }
         self.fill(g, page, morph)
+    }
+
+    /// What the last page painted fades out.
+    fn clear(&mut self, g: &Gfx) -> Result<()> {
+        let Some(d) = &self.dress else { return Ok(()) };
+        for (layer, parent) in [(self.layer.take(), &d.pages), (self.scroll_layer.take(), &d.scroller)] {
+            if let Some(old) = layer {
+                g.retire(parent, &old.visual, 110)?;
+            }
+        }
+        for (_, gauge) in self.gauges.drain() {
+            g.retire(&d.gauges, &gauge.root, 110)?;
+        }
+        Ok(())
+    }
+
+    /// Goes on to another page of the panel that is already open.
+    pub fn turn(&mut self, g: &Gfx, theme: Theme, page: Page) -> Result<()> {
+        let Some(k) = self.dress.as_ref().map(|d| d.k) else { return Ok(()) };
+        self.put_on(g, theme, k)?;
+        self.select(g, None)?;
+        self.scroll = 0.0;
+        self.clear(g)?;
+        self.frame.resize(g, px(page.w, k), px(page.h, k), 320, Ease::Out)?;
+        self.fill(g, page, true)
     }
 
     /// Shows new contents of the panel that is already open.
@@ -260,6 +287,13 @@ impl Sheet {
                 g.retire(&d.gauges, &gauge.root, 80)?;
             }
         }
+        match page.areas.iter().find_map(|a| a.caret) {
+            Some(r) => {
+                d.caret.SetOffset(v3(px(r.x, k), px(r.y, k)))?;
+                d.caret.SetSize(v2(px(r.w, k).max(1.0), px(r.h, k)))?;
+            }
+            None => d.caret.SetOpacity(0.0)?,
+        }
         self.page = Some(page);
         let scroll = self.scroll;
         self.scroll_to(g, scroll, false)
@@ -278,6 +312,7 @@ impl Sheet {
     pub fn finish(&mut self, g: &Gfx) -> Result<()> {
         if let Some(d) = &self.dress {
             d.rim.light(g, &self.frame, false, Light::Off, false)?;
+            d.caret.SetOpacity(0.0)?;
             for (layer, parent) in [(self.layer.take(), &d.pages), (self.scroll_layer.take(), &d.scroller)] {
                 if let Some(old) = layer {
                     take_off(parent, &old.visual)?;
@@ -294,11 +329,11 @@ impl Sheet {
     // ---------- The pointer and the keys ----------
     /// Whether a point in the window, in logical pixels, is on the card.
     pub fn covers(&self, x: f32, y: f32) -> bool {
-        self.page.as_ref().is_some_and(|p| Rect::new(self.x, GAP, p.w, p.h).has(x, y))
+        self.page.as_ref().is_some_and(|p| Rect::new(self.x, self.gap, p.w, p.h).has(x, y))
     }
 
     pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
-        let (x, y) = (x - self.x, y - GAP);
+        let (x, y) = (x - self.x, y - self.gap);
         let page = self.page.as_ref()?;
         // Later ones lie on top: a button in a row comes after the row.
         page.hits
@@ -326,7 +361,7 @@ impl Sheet {
     pub fn select(&mut self, g: &Gfx, i: Option<usize>) -> Result<()> {
         let Some(d) = &self.dress else { return Ok(()) };
         let was = std::mem::replace(&mut self.selected, i);
-        let Some(hit) = i.and_then(|i| self.page.as_ref()?.hits.get(i)).filter(|h| h.act != Act::Volume) else {
+        let Some(hit) = i.and_then(|i| self.page.as_ref()?.hits.get(i)).filter(|h| !h.act.shows_itself()) else {
             self.selected = i.filter(|_| self.page.is_some());
             return g.fade(&d.plate.visual, 0.0, 120);
         };
@@ -404,6 +439,38 @@ impl Sheet {
             g.vector3(&d.thumb, h!("Offset"), None, v3(px(page.w - 6.0, d.k), px(y, d.k)), if smooth { 220 } else { 1 }, 0, Ease::Out)?;
         }
         g.fade(&d.thumb, if most > 0.0 { 1.0 } else { 0.0 }, 200)
+    }
+
+    /// Starts the keys from the thing that does `act`.
+    pub fn stand_on(&mut self, act: &Act) {
+        self.selected = self.page.as_ref().and_then(|p| p.hits.iter().position(|h| h.act == *act));
+    }
+
+    // ---------- Writing ----------
+    fn area(&self) -> Option<(Rect, Rect)> {
+        self.page.as_ref()?.areas.iter().find_map(|a| Some((a.r, a.caret?)))
+    }
+
+    pub fn show_caret(&self, on: bool) -> Result<()> {
+        match &self.dress {
+            Some(d) => d.caret.SetOpacity(if on && self.area().is_some() { 1.0 } else { 0.0 }),
+            None => Ok(()),
+        }
+    }
+
+    /// Where the caret is in the window, in logical pixels from its top left.
+    pub fn caret(&self) -> Option<Rect> {
+        self.area().map(|(_, c)| Rect { x: c.x + self.x, y: c.y + self.gap, ..c })
+    }
+
+    /// How far into a line's letters a point is, for the line that it was pressed on.
+    pub fn along(&self, line: usize, x: f32) -> Option<f32> {
+        self.page.as_ref()?.areas.iter().find(|a| a.line == line).map(|a| x - self.x - a.r.x)
+    }
+
+    /// Whether the pointer is over something to write in.
+    pub fn is_on_text(&self, i: Option<usize>) -> bool {
+        i.and_then(|i| self.act(i)).is_some_and(|a| matches!(a, Act::Settings(Do::Field(_))))
     }
 
     /// Where along the volume slider a point is, from 0 to 1.

@@ -6,8 +6,10 @@ use crate::draw::api::SYSTEMTIME;
 use crate::draw::{Gfx, Ink, Rect, Style};
 use crate::focus::{self, Focus};
 use crate::format::{gb, month_shape, play_time, rate, shift_month, uptime};
+use crate::forms;
 use crate::menus::{self, Entry};
 use crate::page::{Builder, Dot, Page, Part, Row, BODY};
+use crate::settings::{Do, Editor};
 use crate::sources::media::Command;
 use crate::state::{Health, State};
 use crate::theme::{self, Theme, TEXT};
@@ -35,6 +37,8 @@ pub struct Local {
     pub millis: i64,
     /// The open menu as the app in front describes it, where apps do that.
     pub rows: Option<Vec<Part>>,
+    /// Where the settings window is, and what is being written there.
+    pub editor: Editor,
 }
 
 pub fn build(g: &Gfx, theme: Theme, panel: Panel, s: &State, c: &Config, l: &Local) -> Page {
@@ -55,6 +59,7 @@ pub fn build(g: &Gfx, theme: Theme, panel: Panel, s: &State, c: &Config, l: &Loc
         Panel::Sound => sound(g, theme, s, l),
         Panel::Control => control(g, theme, c, l),
         Panel::Calendar => calendar(g, theme, l),
+        Panel::Settings => crate::config::look(|v| forms::build(g, theme, s, c, l, v)),
     }
 }
 
@@ -88,7 +93,7 @@ fn orvyn(g: &Gfx, theme: Theme, s: &State, c: &Config, l: &Local) -> Page {
         Part::Rule,
         #[cfg(target_os = "macos")]
         row("Show the Mac Menu Bar", Act::Peek),
-        row("Edit Bar Settings…", Act::EditSettings),
+        row("Bar Settings…", Act::Settings(Do::Open)),
         Part::Row(Row::new("Quit Orvyn Bar").act(Act::Quit).end(env!("CARGO_PKG_VERSION"))),
     ]);
     let mood = focus::choose(s).0.filter(|f| *f != Focus::Media);
@@ -481,6 +486,7 @@ fn control(g: &Gfx, theme: Theme, c: &Config, l: &Local) -> Page {
 
     b.section("Light", "", false);
     b.choices(Light::ALL.into_iter().map(|(v, label)| (label, Act::Light(v), c.light == v)).collect());
+    b.buttons(vec![("All Settings…".into(), Act::Settings(Do::Open))]);
     b.finish()
 }
 

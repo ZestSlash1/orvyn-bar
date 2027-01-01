@@ -86,11 +86,6 @@ ol { padding-left: 1.25em; margin: 18px 0 }
 li + li { margin-top: 10px }
 .shots li + li { margin-top: 0 }
 code { font: 500 14px/1.5 ui-monospace, Consolas, Menlo, monospace }
-.command { display: flex; align-items: center; gap: 10px; background: var(--glass); color: #f6f5fb; border-radius: 12px; padding: 8px 8px 8px 16px; margin-top: 10px }
-.command code { flex: 1; overflow-x: auto; white-space: nowrap }
-.command button { font: 500 14px Geist, sans-serif; color: inherit; background: #ffffff24; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer }
-.command button:hover { background: #ffffff3a }
-.command :focus-visible { outline-color: #b9b4ff }
 .note { font-size: 15px; color: var(--soft) }
 footer { margin-top: clamp(80px, 11vw, 148px); border-top: 1px solid var(--line); padding: 28px 0 44px; font-size: 15px; color: var(--soft) }
 footer .in { display: flex; flex-wrap: wrap; gap: 8px 26px }
@@ -163,7 +158,7 @@ footer span { margin-right: auto }
     <thead><tr><td></td><th scope="col">Windows</th><th scope="col">Mac</th></tr></thead>
     <tbody>
       <tr><th scope="row">Memory</th><td>About 13 MB</td><td>8 to 24 MB</td></tr>
-      <tr><th scope="row">Download</th><td>1 MB</td><td>1.5 MB</td></tr>
+      <tr><th scope="row">Download</th><td>1.2 MB</td><td>1.5 MB</td></tr>
       <tr><th scope="row">Account, tracking</th><td>None</td><td>None</td></tr>
     </tbody>
   </table>
@@ -177,8 +172,7 @@ footer span { margin-right: auto }
       <h3>Windows 11</h3>
       <ol>
         <li><a href="https://github.com/ZestSlash1/orvyn-bar/releases/latest/download/orvyn-bar.exe">Download orvyn-bar.exe</a>.</li>
-        <li>Open a terminal in the folder you saved it to, and run:
-          <div class="command"><code>.\orvyn-bar.exe --install</code><button type="button" hidden>Copy</button></div></li>
+        <li>Open it and press Install.</li>
       </ol>
       <p class="note">It needs no administrator. The file isn't signed with a paid certificate, so Windows may warn you the first time. You can remove it under Installed apps.</p>
     </div>
@@ -214,11 +208,6 @@ film.onplay = () => { const had = document.activeElement === play; play.hidden =
 // Someone on a Mac sees the Mac's download first.
 if (/Mac/.test(navigator.platform) && navigator.maxTouchPoints < 2) {
   $('#mac').classList.add('first'); $('#win').classList.remove('first'); $('.get').prepend($('#mac'))
-}
-const copy = $('.command button')
-if (navigator.clipboard) {
-  copy.hidden = false
-  copy.onclick = async () => { await navigator.clipboard.writeText($('.command code').textContent); copy.textContent = 'Copied'; setTimeout(() => copy.textContent = 'Copy', 1600) }
 }
 const tick = () => { $('.bar time').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }
 tick(); setInterval(tick, 5000)

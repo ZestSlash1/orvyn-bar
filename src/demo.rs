@@ -1,6 +1,7 @@
 //! The bar with made-up data over a wallpaper of its own, for pictures and for trying the look. It reads nothing from
 //! the computer, takes no focus and reserves no space.
 use crate::draw::api::SYSTEMTIME;
+use crate::settings::{Do, Editor, Tab};
 use crate::state::*;
 use serde_json::json;
 use std::sync::{Arc, OnceLock};
@@ -110,6 +111,31 @@ fn settle(material: &str) {
         "services": [{ "name": "Local model", "port": 8080, "start": "x", "stop": "x" }]
     }));
     scene(0);
+}
+
+/// What the settings window would find on a computer.
+pub fn look_around(e: &mut Editor) {
+    let app = |(exe, name): &(&str, &str)| crate::config::AppEntry { name: name.to_string(), exe: exe.to_string(), ..Default::default() };
+    let more = ["Calculator", "Calendar", "Discord", "Figma", "Mail", "Maps", "Notes", "Paint", "Photos", "Slack", "Steam", "VLC", "Zoom"];
+    if e.is_looking() {
+        let more = more.iter().map(|n| app(&(&n.to_lowercase(), n)));
+        e.found = Some(APPS.iter().map(app).chain(more).collect());
+    }
+    e.programs = APPS[..4].iter().map(|(exe, name)| (exe.to_string(), name.to_string())).collect();
+}
+
+/// The pages of the settings window, by number: a tab for 0 to 4, then what opens from there.
+pub fn press(n: isize) -> Do {
+    match n {
+        0..=4 => Do::Tab(Tab::ALL[n as usize].0),
+        5 => Do::Add,
+        6 => Do::Back,
+        7 => Do::Program(APPS[0].0.into()),
+        8 => Do::Entry("File".into(), String::new()),
+        9 => Do::Remove,
+        99 => Do::Open,
+        _ => Do::Show(n as usize - 10),
+    }
 }
 
 /// Always the same moment, so pictures taken on different days match.

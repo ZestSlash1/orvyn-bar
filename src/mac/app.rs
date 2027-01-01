@@ -4,18 +4,20 @@ use crate::bar::{Bar, Desk, Id, Panel, Strip, SPILL};
 use crate::config::{self, Config, Light, Material};
 use crate::draw::api::{Result, SYSTEMTIME};
 use crate::draw::{all_at_once, image_of, v3, Ease, Gfx};
+use crate::field::Step;
 use crate::image::{self, Source};
 use crate::page::Part;
 use crate::panels::{self, Local};
+use crate::settings::{self, Do, Then};
 use crate::sheet::{Open, Sheet, GAP};
 use crate::sources::{self, homelab, media, sound, Controls};
 use crate::state::{self, Topic};
 use crate::theme::Theme;
-use crate::window::{self, Display, Event, Kind, Timer};
-use crate::{apps, format, setup};
+use crate::window::{self, Display, Event, Kind, Stroke, Timer};
+use crate::{apps, clipboard, format, forms, setup};
 use objc2::rc::Retained;
 use objc2::{sel, AnyThread, MainThreadMarker};
-use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSWorkspace};
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSEvent, NSEventModifierFlags, NSWorkspace};
 use objc2_core_foundation::{CFString, CGPoint, CGRect, CGSize};
 use objc2_foundation::*;
 use serde_json::json;
@@ -35,6 +37,13 @@ const LEFT: u16 = 123;
 const RIGHT: u16 = 124;
 const DOWN: u16 = 125;
 const UP: u16 = 126;
+const BACKSPACE: u16 = 51;
+const DELETE: u16 = 117;
+const HOME: u16 = 115;
+const END: u16 = 119;
+
+/// Milliseconds between the caret's blinks, as in other apps.
+const BLINK: u32 = 530;
 
 /// How to run: normally, or as a demo with made-up data that touches nothing outside its own windows.
 #[derive(Default)]
@@ -169,6 +178,13 @@ pub struct App {
     path: Vec<usize>,
     trusted: bool,
     dragging: bool,
+    /// A press in a field is still down, so moving marks letters.
+    marking: bool,
+    /// The last press in a field: when, and between which letters. Two close together mark a word.
+    pressed: Option<(Instant, usize)>,
+    /// The selection came from the keys, so Enter is meant for it and not for the field.
+    by_keys: bool,
+    caret_on: bool,
     dark: bool,
     polls: u32,
     /// The first reading of the volume is not a change of it.
@@ -247,6 +263,10 @@ impl App {
             path: vec![],
             trusted: apps::trusted(),
             dragging: false,
+            marking: false,
+            pressed: None,
+            by_keys: false,
+            caret_on: false,
             dark: false,
             polls: 0,
             heard: false,
@@ -304,7 +324,9 @@ impl App {
         if now == self.displays && !self.bars.is_empty() {
             return Ok(());
         }
-        if self.sheet.open.is_some() {
+        // A panel stays open while its own display does.
+        let under = self.sheet.open.as_ref().map(|o| o.display);
+        if under.is_some_and(|i| now.get(i) != self.displays.get(i)) {
             self.close_now()?;
         }
         self.take_down();
@@ -328,6 +350,10 @@ impl App {
         self.refresh()?;
         if self.peek.is_none() {
             self.show_bars(true);
+        }
+        // The new bars lie on top of it otherwise.
+        if self.sheet.open.is_some() {
+            window::show(self.sheet.hwnd, true);
         }
         Ok(())
     }
@@ -512,14 +538,25 @@ impl App {
         Ok(())
     }
 
+    /// Someone else changed the settings file.
     fn new_settings(&mut self) -> Result<()> {
+        config::look(|v| self.local.editor.start_over(v));
+        self.apply_settings()?;
+        self.update_panel()
+    }
+
+    fn apply_settings(&mut self) -> Result<()> {
         self.facts.config = config::get();
         self.settings_written = written();
-        self.look_at_running();
+        if self.is_demo() {
+            self.facts.running.resize(self.facts.config.apps.len(), false);
+        } else {
+            self.look_at_running();
+            homelab::look_again();
+        }
         self.arrange()?;
         self.measure_wallpaper();
-        self.refresh()?;
-        self.update_panel()
+        self.refresh()
     }
 
     // ---------- Showing ----------
@@ -553,6 +590,9 @@ impl App {
         if self.open_at() == Some((panel, display)) {
             return self.close();
         }
+        if panel != Panel::Settings {
+            self.leave_settings()?;
+        }
         window::stop(Timer::Closed);
         (self.local.month, self.local.confirming, self.local.show_stopped) = (0, None, false);
         self.local.restarting.clear();
@@ -582,6 +622,7 @@ impl App {
 
     fn close(&mut self) -> Result<()> {
         if self.showing().is_some() {
+            self.leave_settings()?;
             self.sheet.close(&self.g)?;
             self.dragging = false;
             window::after(Timer::Closed, 150);
@@ -593,6 +634,11 @@ impl App {
 
     /// Ends the closing. The keyboard goes back to the app in front by itself, because that was never another one.
     fn close_now(&mut self) -> Result<()> {
+        if self.showing() == Some(Panel::Settings) {
+            config::edit(|v| self.local.editor.leave(v));
+            self.facts.config = config::get();
+            window::write_at(None);
+        }
         window::stop(Timer::Closed);
         window::watch_elsewhere(false);
         window::show(self.sheet.hwnd, false);
@@ -694,9 +740,13 @@ impl App {
                     return self.close();
                 }
             }
-            Event::Key(key, shift) => return self.key(key, shift),
+            Event::Key(k) => return self.key(k),
+            Event::Text(text) => return self.letters(&text),
             Event::Move(w, x, y) if w == self.sheet.hwnd => return self.over_sheet(x, y),
-            Event::Leave(w) if w == self.sheet.hwnd => return self.sheet.select(&self.g, None),
+            Event::Leave(w) if w == self.sheet.hwnd => {
+                window::point_at_text(false);
+                return self.sheet.select(&self.g, None);
+            }
             Event::Press(w, x, y) if w == self.sheet.hwnd => return self.press_sheet(x, y),
             Event::Release(w, x, y) if w == self.sheet.hwnd => return self.release_sheet(x, y),
             Event::Other(w) if w == self.sheet.hwnd => return self.close(),
@@ -726,12 +776,17 @@ impl App {
                 return self.refresh();
             }
             Timer::Menus => self.look_at_front(),
+            Timer::Caret if self.local.editor.is_writing() && self.showing() == Some(Panel::Settings) => {
+                self.caret_on = !self.caret_on;
+                window::after(Timer::Caret, BLINK);
+                return self.sheet.show_caret(self.caret_on);
+            }
             Timer::Peek => return self.still_peeking(),
             Timer::Back if self.peek.is_none() => self.show_bars(true),
             #[cfg(feature = "demo")]
             Timer::Demo => return self.demo_step(),
             // `act_on` tidies after everything that happens.
-            Timer::Closed | Timer::Back | Timer::Tidy => {}
+            Timer::Closed | Timer::Back | Timer::Tidy | Timer::Caret => {}
         }
         Ok(())
     }
@@ -748,6 +803,9 @@ impl App {
             self.local.restarting.clear();
         }
         self.refresh()?;
+        if has(Topic::Found) {
+            self.local.editor.take_found();
+        }
         let needs = match self.showing() {
             Some(Panel::Orvyn) => has(Topic::Agents) || has(Topic::Remote) || has(Topic::Docker),
             Some(Panel::Agents) => has(Topic::Agents),
@@ -757,6 +815,7 @@ impl App {
             Some(Panel::Network) => has(Topic::Network) || has(Topic::Remote),
             Some(Panel::Battery) => has(Topic::Battery),
             Some(Panel::Sound) => has(Topic::Sound) || has(Topic::Media),
+            Some(Panel::Settings) => has(Topic::Remote) || has(Topic::Services) || has(Topic::Found),
             // Another app came to the front, so the menu that is open is no longer its own.
             Some(Panel::App | Panel::Menu(_)) if has(Topic::App) => return self.close(),
             _ => false,
@@ -773,9 +832,9 @@ impl App {
             Event::Move(_, x, _) => {
                 let desk = self.facts.desk(i, open);
                 self.bars[i].point(&self.g, x, &desk)?;
-                // With a panel open, moving along the bar goes from panel to panel.
+                // With a panel open, moving along the bar goes from panel to panel. The settings are there to stay.
                 if let (Some((panel, at)), Some(id)) = (open, self.bars[i].hit(x)) {
-                    if at == i && id.panel().is_some_and(|p| p != panel) {
+                    if at == i && panel != Panel::Settings && id.panel().is_some_and(|p| p != panel) {
                         return self.open(id, i);
                     }
                 }
@@ -819,7 +878,12 @@ impl App {
             self.set_volume(x);
             return Ok(());
         }
+        if self.marking {
+            return self.mark_to(x);
+        }
         let hit = self.sheet.hit(x, y);
+        window::point_at_text(self.sheet.is_on_text(hit));
+        self.by_keys = false;
         if hit != self.sheet.selected() {
             self.sheet.select(&self.g, hit)?;
         }
@@ -831,16 +895,22 @@ impl App {
             return self.close();
         }
         self.sheet.pressed(true)?;
-        if self.sheet.hit(x, y).and_then(|i| self.sheet.act(i)) == Some(Act::Volume) {
-            self.dragging = true;
-            self.set_volume(x);
+        match self.sheet.hit(x, y).and_then(|i| self.sheet.act(i)) {
+            Some(Act::Volume) => {
+                self.dragging = true;
+                self.set_volume(x);
+            }
+            Some(Act::Settings(Do::Field(i))) => {
+                return self.press_field(i, x, NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Shift))
+            }
+            _ => {}
         }
         Ok(())
     }
 
     fn release_sheet(&mut self, x: f32, y: f32) -> Result<()> {
         self.sheet.pressed(false)?;
-        if std::mem::take(&mut self.dragging) || self.showing().is_none() {
+        if std::mem::take(&mut self.dragging) || std::mem::take(&mut self.marking) || self.showing().is_none() {
             return Ok(());
         }
         match self.sheet.hit(x, y).and_then(|i| self.sheet.act(i)) {
@@ -849,10 +919,239 @@ impl App {
         }
     }
 
-    fn key(&mut self, key: u16, shift: bool) -> Result<()> {
-        if self.showing().is_none() {
+    // ---------- The settings window ----------
+    fn in_settings(&mut self, d: Do) -> Result<()> {
+        let display = self.open_at().map_or(self.facts.front_display, |o| o.1);
+        let opening = self.showing() != Some(Panel::Settings);
+        let (then, changed) = config::edit(|v| self.local.editor.act(d, v));
+        if !opening {
+            return self.settled(then, changed);
+        }
+        self.look_around();
+        self.open(Id::Panel(Panel::Settings), display)?;
+        self.show_caret()
+    }
+
+    /// Shows what a press, a letter or a key in the settings did.
+    fn settled(&mut self, then: Then, changed: bool) -> Result<()> {
+        if changed {
+            self.apply_settings()?;
+        }
+        match then {
+            Then::Nothing => {}
+            Then::Changed => self.update_panel()?,
+            Then::Close => return self.close(),
+            Then::Turned => {
+                self.look_around();
+                self.by_keys = false;
+                let Some((panel, display)) = self.open_at() else { return Ok(()) };
+                self.look_closer();
+                let theme = self.facts.theme(display);
+                let page = panels::build(&self.g, theme, panel, &state::read(), &self.facts.config, &self.local);
+                self.sheet.turn(&self.g, theme, page)?;
+            }
+        }
+        self.show_caret()
+    }
+
+    /// What the page that opens needs to know about this Mac.
+    fn look_around(&mut self) {
+        let e = &mut self.local.editor;
+        #[cfg(feature = "demo")]
+        if self.demo.is_some() {
+            return crate::demo::look_around(e);
+        }
+        if e.is_looking() {
+            settings::look_for_apps();
+        }
+        if e.tab == settings::Tab::Menus {
+            e.programs = apps::programs();
+        }
+    }
+
+    /// Keeps what was typed when the settings window goes away.
+    fn leave_settings(&mut self) -> Result<()> {
+        if self.showing() != Some(Panel::Settings) {
             return Ok(());
         }
+        window::point_at_text(false);
+        self.marking = false;
+        if config::edit(|v| self.local.editor.leave(v)).1 {
+            self.apply_settings()?;
+        }
+        Ok(())
+    }
+
+    /// The caret stands still while someone types, then blinks.
+    fn show_caret(&mut self) -> Result<()> {
+        self.caret_on = self.showing() == Some(Panel::Settings) && self.local.editor.is_writing();
+        let at = |r: crate::draw::Rect| CGRect::new(CGPoint::new(r.x as f64, r.y as f64), CGSize::new(r.w as f64, r.h as f64));
+        window::write_at(if self.caret_on { self.sheet.caret().map(at) } else { None });
+        if self.caret_on {
+            window::after(Timer::Caret, BLINK);
+        }
+        self.sheet.show_caret(self.caret_on)
+    }
+
+    /// After a field or its caret changed.
+    fn wrote(&mut self) -> Result<()> {
+        if std::mem::take(&mut self.by_keys) {
+            self.sheet.select(&self.g, None)?;
+        }
+        self.update_panel()?;
+        self.show_caret()
+    }
+
+    fn letters(&mut self, text: &str) -> Result<()> {
+        let writes = self.showing() == Some(Panel::Settings) && !text.chars().all(char::is_control);
+        if writes && self.local.editor.insert(text) != Then::Nothing {
+            return self.wrote();
+        }
+        Ok(())
+    }
+
+    /// Between which letters of a line a point is.
+    fn letter_at(&self, line: usize, x: f32) -> Option<usize> {
+        Some(forms::letter_at(&self.g, self.local.editor.lines.get(line)?, self.sheet.along(line, x)?))
+    }
+
+    /// A press in a field: one places the caret, two mark a word, and with Shift it marks up to there.
+    fn press_field(&mut self, i: usize, x: f32, shift: bool) -> Result<()> {
+        let at = self.letter_at(i, x);
+        if self.local.editor.focus != Some(i) {
+            self.in_settings(Do::Field(i))?;
+        }
+        let (Some(at), Some(l)) = (at, self.local.editor.line()) else { return Ok(()) };
+        let quick = (NSEvent::doubleClickInterval() * 1000.0) as u128;
+        if self.pressed.take().is_some_and(|(t, was)| was.abs_diff(at) < 3 && t.elapsed().as_millis() < quick) {
+            l.field.select_word(at);
+        } else {
+            l.field.go(Step::To(at), shift);
+            (self.pressed, self.marking) = (Some((Instant::now(), at)), true);
+        }
+        self.wrote()
+    }
+
+    fn mark_to(&mut self, x: f32) -> Result<()> {
+        let Some(at) = self.local.editor.focus.and_then(|i| self.letter_at(i, x)) else { return Ok(()) };
+        match self.local.editor.line() {
+            Some(l) if l.field.caret() != at => l.field.go(Step::To(at), true),
+            _ => return Ok(()),
+        }
+        self.wrote()
+    }
+
+    /// Goes through the window with the keys. A field that is reached this way can be written in at once.
+    fn walk(&mut self, by: isize) -> Result<()> {
+        let e = &self.local.editor;
+        let (focus, finding) = (e.focus, e.place == settings::Place::Find);
+        if let (Some(i), false) = (focus, self.by_keys) {
+            self.sheet.stand_on(&Act::Settings(Do::Field(i)));
+        }
+        self.sheet.step(&self.g, by)?;
+        self.by_keys = true;
+        if let Some(Act::Settings(Do::Field(i))) = self.sheet.selected().and_then(|i| self.sheet.act(i)) {
+            self.by_keys = false;
+            return self.in_settings(Do::Field(i));
+        }
+        // While an app is looked for, letters keep going into the search.
+        if focus.is_some() && !finding {
+            let (_, changed) = config::edit(|v| self.local.editor.blur(v));
+            return self.settled(Then::Changed, changed);
+        }
+        Ok(())
+    }
+
+    /// The keys that mean something of their own in the settings. Returns false for one that does not.
+    fn settings_key(&mut self, k: Stroke) -> Result<bool> {
+        let plain = !k.ctrl && !k.alt && !k.cmd;
+        let is = |c: char| k.cmd && !k.ctrl && k.letter == Some(c);
+        let chosen = self.by_keys && self.sheet.selected().is_some();
+        let e = &mut self.local.editor;
+        match k.code {
+            ESCAPE if plain && e.is_listening() => {
+                e.focus_on(None);
+                self.update_panel()?;
+                return Ok(true);
+            }
+            ESCAPE if plain => {
+                let (then, changed) = config::edit(|v| e.escape(v));
+                self.settled(then, changed)?;
+                return Ok(true);
+            }
+            TAB if plain => {
+                self.walk(if k.shift { -1 } else { 1 })?;
+                return Ok(true);
+            }
+            _ if RETURN.contains(&k.code) && plain && !chosen && e.focus.is_some() => {
+                let (then, changed) = config::edit(|v| e.enter(v));
+                self.settled(then, changed)?;
+                return Ok(true);
+            }
+            _ if e.is_listening() => {
+                if let Some(combo) = apps::combo(k.code, [k.ctrl, k.alt, k.shift, k.cmd]) {
+                    let (then, changed) = config::edit(|v| e.hear(&combo, v));
+                    self.settled(then, changed)?;
+                }
+                return Ok(true);
+            }
+            UP | DOWN => {
+                self.walk(if k.code == UP { -1 } else { 1 })?;
+                return Ok(true);
+            }
+            _ => {}
+        }
+        let Some(l) = e.line() else { return Ok(k.cmd || matches!(k.code, LEFT | RIGHT)) };
+        let f = &mut l.field;
+        let far = |end, word, near| {
+            if k.cmd {
+                end
+            } else if k.alt {
+                word
+            } else {
+                near
+            }
+        };
+        let (left, right) = (far(Step::Start, Step::WordLeft, Step::Left), far(Step::End, Step::WordRight, Step::Right));
+        match k.code {
+            LEFT => f.go(left, k.shift),
+            RIGHT => f.go(right, k.shift),
+            HOME => f.go(Step::Start, k.shift),
+            END => f.go(Step::End, k.shift),
+            BACKSPACE => {
+                f.remove(left);
+            }
+            DELETE => {
+                f.remove(right);
+            }
+            _ if is('a') => f.select_all(),
+            _ if is('z') => {
+                f.undo(k.shift);
+            }
+            _ if is('v') => {
+                let text = clipboard::paste().unwrap_or_default();
+                e.insert(text.trim());
+            }
+            _ if is('c') || is('x') => {
+                if f.selected().is_empty() {
+                    return Ok(true);
+                }
+                clipboard::copy(f.selected());
+                if is('x') {
+                    f.remove(Step::Left);
+                }
+            }
+            _ => return Ok(!RETURN.contains(&k.code)),
+        }
+        self.wrote()?;
+        Ok(true)
+    }
+
+    fn key(&mut self, k: Stroke) -> Result<()> {
+        if self.showing().is_none() || self.showing() == Some(Panel::Settings) && self.settings_key(k)? {
+            return Ok(());
+        }
+        let Stroke { code: key, shift, .. } = k;
         let chosen = self.sheet.selected().and_then(|i| self.sheet.act(i));
         match key {
             ESCAPE => self.close(),
@@ -913,7 +1212,10 @@ impl App {
         if matches!(act, Act::Keys(_) | Act::Window(_) | Act::Pick(_)) {
             self.close_now()?;
         }
-        let harmless = matches!(act, Act::Confirm(_) | Act::ShowStopped | Act::Month(_) | Act::Material(_) | Act::Light(_) | Act::Into(_));
+        let harmless = matches!(
+            act,
+            Act::Confirm(_) | Act::ShowStopped | Act::Month(_) | Act::Material(_) | Act::Light(_) | Act::Into(_) | Act::Settings(_)
+        );
         if self.is_demo() && !harmless {
             return Ok(());
         }
@@ -927,6 +1229,7 @@ impl App {
             Act::TaskManager => apps::open_or_focus("com.apple.activitymonitor", "", ""),
             Act::DockerDesktop => apps::open_or_focus("com.docker.docker", "", ""),
             Act::EditSettings => apps::run("/usr/bin/open", &["-t", &config::file().display().to_string()]),
+            Act::Settings(d) => return self.in_settings(d),
             Act::Keys(combo) => apps::press(&combo),
             Act::Window(w) => apps::act_on(self.target, w),
             Act::Pick(path) => apps::pick(self.target, path),
@@ -975,7 +1278,8 @@ impl App {
             Act::Light(v) => return self.choose("light", name_in(&Light::ALL, v)),
             Act::AllDisplays => {
                 config::set("all_displays", json!(!self.facts.config.all_displays));
-                return self.new_settings();
+                self.apply_settings()?;
+                return self.update_panel();
             }
             Act::Awake => {
                 match self.awake.take() {
@@ -1012,7 +1316,7 @@ impl App {
     /// Takes the picture that the last step was for, then does the next one.
     #[cfg(feature = "demo")]
     fn demo_step(&mut self) -> Result<()> {
-        use crate::demo::Step;
+        use crate::demo::Step as Show;
         let Some(tour) = &mut self.demo else { return Ok(()) };
         let Some((step, ms)) = tour.next() else {
             self.done = tour.ends;
@@ -1020,21 +1324,23 @@ impl App {
         };
         window::after(Timer::Demo, ms);
         match step {
-            Step::Wait => {}
-            Step::Scene(n) => crate::demo::scene(n),
-            Step::Open(panel) => return self.open(Id::Panel(panel), 0),
-            Step::Into(path) => return self.perform(Act::Into(path)),
-            Step::Close => return self.close(),
-            Step::Point(x) => {
+            Show::Wait => {}
+            Show::Scene(n) => crate::demo::scene(n),
+            Show::Open(panel) => return self.open(Id::Panel(panel), 0),
+            Show::Into(path) => return self.perform(Act::Into(path)),
+            Show::Close => return self.close(),
+            Show::Point(x) => {
                 let desk = self.facts.desk(0, self.open_at());
                 return self.bars[0].point(&self.g, x, &desk);
             }
-            Step::Leave => {
+            Show::Leave => {
                 let desk = self.facts.desk(0, self.open_at());
                 return self.bars[0].leave(&self.g, &desk);
             }
-            Step::Key(key) => return self.key(key, false),
-            Step::Material(m) => return self.choose("material", name_in(&Material::ALL, m)),
+            Show::Key(code) => return self.key(Stroke { code, ..Default::default() }),
+            Show::Settings(n) => return self.perform(Act::Settings(crate::demo::press(n))),
+            Show::Write(text) => return self.letters(text),
+            Show::Material(m) => return self.choose("material", name_in(&Material::ALL, m)),
         }
         self.refresh()?;
         self.update_panel()

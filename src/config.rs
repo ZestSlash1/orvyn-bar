@@ -74,6 +74,11 @@ fn text(v: &Value) -> String {
     v.as_str().unwrap_or("").to_string()
 }
 
+/// Whether an entry says anything here. One that a person has only begun to fill in is left out of the bar.
+fn is_there(v: &Value) -> bool {
+    v.as_str().is_some_and(|s| !s.trim().is_empty())
+}
+
 fn port(v: &Value) -> u16 {
     v.as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(0)
 }
@@ -93,7 +98,7 @@ impl Config {
             claude: v["claude"].as_bool().unwrap_or(true),
             apps: list("apps")
                 .iter()
-                .filter(|a| a["exe"].is_string())
+                .filter(|a| is_there(&a["exe"]) || is_there(&a["launch"]))
                 .map(|a| AppEntry {
                     name: text(&a["name"]),
                     exe: text(&a["exe"]).to_lowercase(),
@@ -104,7 +109,7 @@ impl Config {
                 .collect(),
             servers: list("servers")
                 .iter()
-                .filter(|s| s["host"].is_string())
+                .filter(|s| is_there(&s["host"]))
                 .map(|s| ServerEntry { name: text(&s["name"]), host: text(&s["host"]), port: port(&s["port"]), url: text(&s["url"]) })
                 .collect(),
             services: list("services")
@@ -193,6 +198,26 @@ pub fn set(key: &str, value: Value) {
     if !cfg!(feature = "demo") {
         save(&v);
     }
+}
+
+/// Reads the settings as the file has them.
+pub fn look<T>(at: impl FnOnce(&Value) -> T) -> T {
+    // A copy, so that whoever looks can also ask for the settings as the bar reads them.
+    let v = store().lock().unwrap_or_else(|e| e.into_inner()).clone();
+    at(&v)
+}
+
+/// Changes any part of the settings. Returns what `change` does, and whether anything is different now.
+pub fn edit<T>(change: impl FnOnce(&mut Value) -> T) -> (T, bool) {
+    let mut v = store().lock().unwrap_or_else(|e| e.into_inner());
+    // As text, because two lists of menus with another order count as equal.
+    let before = v.to_string();
+    let out = change(&mut v);
+    let changed = v.to_string() != before;
+    if changed && !cfg!(feature = "demo") {
+        save(&v);
+    }
+    (out, changed)
 }
 
 /// Used by the demo, which must not read the settings of whoever runs it.

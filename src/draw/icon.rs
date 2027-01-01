@@ -9,7 +9,7 @@ macro_rules! glyphs {
 }
 
 static APPS: &[(&str, &str)] = glyphs!("apps": "edge", "claude", "aloha", "zapfast", "player", "terminal", "chrome", "firefox", "brave", "code", "folder", "spotify", "discord", "slack", "steam", "obsidian", "figma", "notion", "whatsapp", "telegram", "obs", "vlc", "docker", "mail", "video", "note", "blender", "safari", "messages", "calendar", "photos", "store", "maps", "gear", "checklist", "music");
-static UI: &[(&str, &str)] = glyphs!("ui": "play", "pause", "next", "previous", "music", "back", "forward", "out", "awake", "displays", "startup", "shot", "project", "lock", "control", "tick");
+static UI: &[(&str, &str)] = glyphs!("ui": "play", "pause", "next", "previous", "music", "back", "forward", "out", "awake", "displays", "startup", "shot", "project", "lock", "control", "tick", "up", "down", "search");
 
 /// Which glyph a program gets, by the start of its executable or package name.
 static PROGRAMS: &[(&str, &str)] = &[
@@ -136,6 +136,11 @@ pub fn ui(name: &str) -> &'static str {
 #[cfg(test)]
 pub fn all() -> impl Iterator<Item = &'static str> {
     APPS.iter().chain(UI).map(|(_, svg)| *svg)
+}
+
+/// The built-in pictures to choose from for an app.
+pub fn for_apps() -> impl Iterator<Item = (&'static str, &'static str)> {
+    APPS.iter().copied()
 }
 
 /// The glyph for an app on the bar, or `None` when it gets its first letter instead.

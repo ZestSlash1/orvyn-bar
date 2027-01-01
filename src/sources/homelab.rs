@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// One HTTP request over an open pipe or socket, which is how Docker and Tailscale talk to local programs.
@@ -192,16 +193,34 @@ fn servers(misses: &mut HashMap<String, u32>) -> Vec<Server> {
         .collect()
 }
 
+static ASKED: (Mutex<u32>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// Has both threads look again now, because the settings they go by are new.
+pub fn look_again() {
+    *ASKED.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    ASKED.1.notify_all();
+}
+
+/// Sleeps, unless someone asks for another look since `seen`.
+fn rest(seen: &mut u32, long: Duration) {
+    let asked = ASKED.0.lock().unwrap_or_else(|e| e.into_inner());
+    let waited = ASKED.1.wait_timeout_while(asked, long, |n| *n == *seen);
+    *seen = *waited.unwrap_or_else(|e| e.into_inner()).0;
+}
+
 pub fn watch() {
-    super::spawn("local services", || loop {
-        state::put(Topic::Docker, docker(), |s| &mut s.docker);
-        let up = config::get().services.iter().map(|s| dial("127.0.0.1", s.port, Duration::from_millis(250)).is_some()).collect();
-        state::put(Topic::Services, up, |s| &mut s.services);
-        std::thread::sleep(Duration::from_secs(5));
+    super::spawn("local services", || {
+        let mut seen = 0;
+        loop {
+            state::put(Topic::Docker, docker(), |s| &mut s.docker);
+            let up = config::get().services.iter().map(|s| dial("127.0.0.1", s.port, Duration::from_millis(250)).is_some()).collect();
+            state::put(Topic::Services, up, |s| &mut s.services);
+            rest(&mut seen, Duration::from_secs(5));
+        }
     });
     super::spawn("servers", || {
         let mut misses = HashMap::new();
-        let mut round = 0u32;
+        let (mut round, mut seen) = (0u32, 0);
         loop {
             state::put(Topic::Remote, servers(&mut misses), |s| &mut s.servers);
             // On a Mac this starts a program, so it is asked less often.
@@ -209,7 +228,7 @@ pub fn watch() {
                 state::put(Topic::Remote, tailnet(), |s| &mut s.tailnet);
             }
             round = round.wrapping_add(1);
-            std::thread::sleep(Duration::from_secs(12));
+            rest(&mut seen, Duration::from_secs(12));
         }
     });
 }

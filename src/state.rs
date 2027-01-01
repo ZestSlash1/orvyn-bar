@@ -19,6 +19,8 @@ pub enum Topic {
     Network = 128,
     Sound = 256,
     Battery = 512,
+    /// The list of apps to choose from in the settings is ready.
+    Found = 1024,
 }
 
 #[derive(Clone, PartialEq, Debug)]

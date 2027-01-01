@@ -1,6 +1,6 @@
 //! Windows and displays. The window procedure only writes down what happened; the loop in `app` acts on it
 //! afterwards, so no handler ever runs inside another.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
 use std::sync::OnceLock;
 use windows::core::{w, BOOL, HSTRING, PCWSTR};
@@ -11,6 +11,8 @@ use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::Ime::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Every window of the bar has this class. A title alone could also be a folder window that shows "Orvyn Bar".
@@ -73,6 +75,23 @@ pub struct Message {
     pub what: u32,
     pub w: WPARAM,
     pub l: LPARAM,
+    /// The keys held down when it happened. By the time the loop looks, they may be up again.
+    pub held: Held,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Held {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub win: bool,
+}
+
+impl Held {
+    fn now() -> Held {
+        let down = |key: VIRTUAL_KEY| unsafe { GetKeyState(key.0 as i32) < 0 };
+        Held { ctrl: down(VK_CONTROL), shift: down(VK_SHIFT), alt: down(VK_MENU), win: down(VK_LWIN) || down(VK_RWIN) }
+    }
 }
 
 impl Message {
@@ -87,6 +106,7 @@ impl Message {
 
 thread_local! {
     static INBOX: RefCell<Vec<Message>> = const { RefCell::new(Vec::new()) };
+    static OVER_TEXT: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn take_messages() -> Vec<Message> {
@@ -103,6 +123,19 @@ pub fn take_messages() -> Vec<Message> {
     all
 }
 
+/// Whether the pointer in the panel is the one for text.
+pub fn point_at_text(on: bool) {
+    if OVER_TEXT.replace(on) != on {
+        show_pointer(on);
+    }
+}
+
+fn show_pointer(text: bool) {
+    unsafe {
+        SetCursor(LoadCursorW(None, if text { IDC_IBEAM } else { IDC_ARROW }).ok());
+    }
+}
+
 /// Explorer sends this when it starts again.
 pub fn taskbar_created() -> u32 {
     static ID: OnceLock<u32> = OnceLock::new();
@@ -110,13 +143,19 @@ pub fn taskbar_created() -> u32 {
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, what: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    let keep = || INBOX.with(|i| i.borrow_mut().push(Message { hwnd, what, w, l }));
+    let keep = || INBOX.with(|i| i.borrow_mut().push(Message { hwnd, what, w, l, held: Held::now() }));
     match what {
         WM_ERASEBKGND => return LRESULT(1),
         WM_MOUSEACTIVATE if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE.0 != 0 => {
             return LRESULT(MA_NOACTIVATE as isize)
         }
-        WM_CLOSE | WM_KEYDOWN | WM_TIMER => {
+        WM_SETCURSOR if OVER_TEXT.get() && l.0 as u32 & 0xffff == HTCLIENT => {
+            show_pointer(true);
+            return LRESULT(1);
+        }
+        // Without an answer, Windows beeps at every shortcut with Alt that is written down in the settings.
+        WM_SYSCHAR => return LRESULT(0),
+        WM_CLOSE | WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR | WM_TIMER => {
             keep();
             return LRESULT(0);
         }
@@ -125,7 +164,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, what: u32, w: WPARAM, l: LPARAM)
         WM_POWERBROADCAST if w.0 as u32 == PBT_POWERSETTINGCHANGE => {
             // The data is only readable now, so what matters of it travels in the message.
             let set = &*(l.0 as *const windows::Win32::System::Power::POWERBROADCAST_SETTING);
-            INBOX.with(|i| i.borrow_mut().push(Message { hwnd, what, w: WPARAM(set.Data[0] as usize), l: LPARAM(0) }));
+            let (w, l) = (WPARAM(set.Data[0] as usize), LPARAM(0));
+            INBOX.with(|i| i.borrow_mut().push(Message { hwnd, what, w, l, held: Held::default() }));
         }
         _ if (WM_APP..WM_APP + 16).contains(&what) || what == taskbar_created() => keep(),
         _ => {}
@@ -143,6 +183,8 @@ pub enum Kind {
     View,
     /// Shows the open panel and takes the keyboard.
     Sheet,
+    /// The card that installs the bar. A window as any other, with a place in the taskbar.
+    Card,
 }
 
 pub fn create(kind: Kind, title: &str, r: RECT) -> windows::core::Result<HWND> {
@@ -163,9 +205,13 @@ pub fn create(kind: Kind, title: &str, r: RECT) -> windows::core::Result<HWND> {
             Kind::Main => WINDOW_EX_STYLE(0),
             Kind::Strip => WS_EX_NOACTIVATE,
             Kind::View => WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
-            Kind::Sheet => WINDOW_EX_STYLE(0),
-        } | WS_EX_TOOLWINDOW;
-        let ex = if kind == Kind::Main { ex } else { ex | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP };
+            Kind::Sheet | Kind::Card => WINDOW_EX_STYLE(0),
+        };
+        let ex = match kind {
+            Kind::Main => ex | WS_EX_TOOLWINDOW,
+            Kind::Card => ex | WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP,
+            _ => ex | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP,
+        };
         let hwnd = CreateWindowExW(
             ex,
             CLASS,
@@ -180,6 +226,14 @@ pub fn create(kind: Kind, title: &str, r: RECT) -> windows::core::Result<HWND> {
             Some(module.into()),
             None,
         )?;
+        if kind == Kind::Card {
+            // Its place in the taskbar shows the program's own icon.
+            if let Ok(icon) = LoadIconW(Some(module.into()), PCWSTR(std::ptr::without_provenance(1))) {
+                for size in [ICON_SMALL, ICON_BIG] {
+                    SendMessageW(hwnd, WM_SETICON, Some(WPARAM(size as usize)), Some(LPARAM(icon.0 as isize)));
+                }
+            }
+        }
         if kind == Kind::View {
             SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
         }
@@ -193,9 +247,23 @@ pub fn place(hwnd: HWND, r: RECT) {
     }
 }
 
+/// Where the window of an input method, such as the one for Japanese, should open. In device pixels.
+pub fn place_input_method(hwnd: HWND, r: RECT) {
+    unsafe {
+        let ime = ImmGetContext(hwnd);
+        if ime.is_invalid() {
+            return;
+        }
+        let at = POINT { x: r.left, y: r.top };
+        let _ = ImmSetCompositionWindow(ime, &COMPOSITIONFORM { dwStyle: CFS_POINT, ptCurrentPos: at, ..Default::default() });
+        let _ = ImmSetCandidateWindow(ime, &CANDIDATEFORM { dwIndex: 0, dwStyle: CFS_EXCLUDE, ptCurrentPos: at, rcArea: r });
+        let _ = ImmReleaseContext(hwnd, ime);
+    }
+}
+
 pub fn watch_front() {
     unsafe extern "system" fn changed(_: HWINEVENTHOOK, _: u32, hwnd: HWND, _: i32, _: i32, _: u32, _: u32) {
-        INBOX.with(|i| i.borrow_mut().push(Message { hwnd, what: WM_FRONT, w: WPARAM(0), l: LPARAM(0) }));
+        INBOX.with(|i| i.borrow_mut().push(Message { hwnd, what: WM_FRONT, w: WPARAM(0), l: LPARAM(0), held: Held::default() }));
     }
     unsafe {
         SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(changed), 0, 0, WINEVENT_OUTOFCONTEXT);

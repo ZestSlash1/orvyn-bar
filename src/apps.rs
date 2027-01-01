@@ -300,12 +300,47 @@ fn vk(name: &str) -> Option<VIRTUAL_KEY> {
         "plus" => VK_OEM_PLUS,
         "minus" => VK_OEM_MINUS,
         "dot" => VK_OEM_PERIOD,
+        "comma" => VK_OEM_COMMA,
+        "slash" => VK_OEM_2,
+        "space" => VK_SPACE,
         "enter" => VK_RETURN,
         "tick" => VK_OEM_3,
         f if f.len() > 1 && f.starts_with('f') => VIRTUAL_KEY(VK_F1.0 + f[1..].parse::<u16>().ok().filter(|n| (1..=24).contains(n))? - 1),
         c if c.len() == 1 => VIRTUAL_KEY(c.to_uppercase().bytes().next()? as u16),
         _ => return None,
     })
+}
+
+/// What a key is called in a shortcut. Keys that a shortcut cannot have are nothing.
+fn key_name(key: VIRTUAL_KEY) -> Option<String> {
+    let named = [
+        "left", "right", "up", "down", "home", "end", "del", "esc", "tab", "plus", "minus", "dot", "comma", "slash", "space", "enter",
+        "tick",
+    ];
+    match key.0 as u8 {
+        c @ (b'A'..=b'Z' | b'0'..=b'9') if key.0 < 256 => Some((c as char).to_ascii_lowercase().to_string()),
+        _ => named.map(String::from).into_iter().chain((1..=24).map(|n| format!("f{n}"))).find(|n| vk(n) == Some(key)),
+    }
+}
+
+/// A shortcut as the settings write it, from the key that was pressed and the ones held down with it.
+pub fn combo(key: VIRTUAL_KEY, held: [bool; 4]) -> Option<String> {
+    let mut all: Vec<String> = ["ctrl", "shift", "alt", "win"].iter().zip(held).filter(|(_, on)| *on).map(|(n, _)| n.to_string()).collect();
+    all.push(key_name(key)?);
+    Some(all.join("+"))
+}
+
+/// The programs with a window, by executable name and display name, front to back.
+pub fn programs() -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for w in windows() {
+        let (exe, path) = exe_of(h(w));
+        if !exe.is_empty() && exe != "applicationframehost.exe" && !out.iter().any(|(o, _)| *o == exe) {
+            let name = name_of(h(w), &exe, &path);
+            out.push((exe, name));
+        }
+    }
+    out
 }
 
 pub fn parse_combo(combo: &str) -> Option<Vec<VIRTUAL_KEY>> {
@@ -346,6 +381,18 @@ mod tests {
         assert_eq!(parse_combo("ctrl+nonsense"), None);
         assert_eq!(parse_combo("f0"), None);
         assert_eq!(parse_combo("f25"), None);
+    }
+
+    /// What is written down has to be what is pressed later.
+    #[test]
+    fn pressed_keys_become_shortcuts() {
+        for key in 1..=255 {
+            if let Some(text) = combo(VIRTUAL_KEY(key), [true, false, true, false]) {
+                assert_eq!(parse_combo(&text), Some(vec![VK_CONTROL, VK_MENU, VIRTUAL_KEY(key)]), "{text}");
+            }
+        }
+        assert_eq!(combo(VIRTUAL_KEY(b'N' as u16), [true, true, false, false]).as_deref(), Some("ctrl+shift+n"));
+        assert_eq!(combo(VK_CONTROL, [true, false, false, false]), None);
     }
 
     #[test]

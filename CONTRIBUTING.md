@@ -8,8 +8,10 @@ on the shape before you spend an evening on it.
 You need [Rust](https://rustup.rs), and either Windows 11 with the MSVC toolchain or a Mac with the Xcode command line tools.
 
 ```sh
-cargo run --release
+cargo run --release -- --run
 ```
+
+`--run` starts the bar at once. Without it, a copy on Windows that was never installed first offers to install itself.
 
 Only one bar runs at a time. To work on the look without touching the bar you use, build the demo. It has made-up data and
 its own backdrop, and it closes by itself:
@@ -59,6 +61,8 @@ the top of its file says how.
 | `src/window.rs` | Windows and displays. The window procedure only writes down what happened, and the loop acts on it afterwards, so no handler ever runs inside another. |
 | `src/sources/` | Threads that watch the PC: processor and graphics card, sound, music, Claude Code, Docker, servers. Each puts what it finds into `state.rs` and wakes the loop only when something changed. |
 | `src/bar.rs`, `src/panels.rs`, `src/sheet.rs` | The strip, what each panel holds, and the window the panels appear in. |
+| `src/settings.rs`, `src/forms.rs` | The settings window: what each press and letter does to the settings file, and how it looks. |
+| `src/welcome.rs`, `src/setup.rs` | The card that a downloaded copy opens with, and installing. Windows only; a Mac app is moved to Applications. |
 | `src/draw/` | Drawing. Direct2D paints small pictures once. The Windows compositor then moves, blurs and lights them. |
 
 Three rules keep it small and smooth:

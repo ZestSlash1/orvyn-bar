@@ -402,6 +402,25 @@ pub fn parse_combo(combo: &str) -> Option<(u16, CGEventFlags)> {
     Some((key?, held))
 }
 
+/// A shortcut as the settings write it, from the key that was pressed and the ones held down with it: control, option,
+/// shift and command.
+pub fn combo(key: u16, held: [bool; 4]) -> Option<String> {
+    let named = [
+        "left", "right", "down", "up", "home", "end", "del", "esc", "tab", "space", "enter", "plus", "minus", "dot", "comma", "slash",
+        "tick",
+    ];
+    let single = ('a'..='z').chain('0'..='9').map(String::from);
+    let all = single.chain(named.map(String::from)).chain((1..=20).map(|n| format!("f{n}")));
+    let name = all.into_iter().find(|n| code(n) == Some(key))?;
+    let held = ["ctrl", "alt", "shift", "cmd"].iter().zip(held).filter(|(_, on)| *on).map(|(n, _)| n.to_string());
+    Some(held.chain([name]).collect::<Vec<String>>().join("+"))
+}
+
+/// The programs in the Dock, by identifier and name.
+pub fn programs() -> Vec<(String, String)> {
+    running().into_iter().filter(|a| !a.id.is_empty()).map(|a| (a.id, a.name)).collect()
+}
+
 /// Presses a shortcut in the app that has the keyboard. macOS lets only apps that Accessibility trusts do this.
 pub fn press(combo: &str) {
     if combo == "screenshot" {
@@ -432,6 +451,18 @@ mod tests {
         for wrong in ["ctrl+nonsense", "f0", "f21", "cmd", "a+b", ""] {
             assert_eq!(parse_combo(wrong), None, "{wrong}");
         }
+    }
+
+    /// What is written down has to be what is pressed later.
+    #[test]
+    fn pressed_keys_become_shortcuts() {
+        for key in 0..=127 {
+            if let Some(text) = combo(key, [true, false, false, true]) {
+                assert_eq!(parse_combo(&text), Some((key, CGEventFlags::MaskControl | CGEventFlags::MaskCommand)), "{text}");
+            }
+        }
+        assert_eq!(combo(17, [false, false, true, true]).as_deref(), Some("shift+cmd+t"));
+        assert_eq!(combo(55, [false; 4]), None);
     }
 
     #[test]

@@ -44,7 +44,13 @@ function Get-Bar { Get-Process "Orvyn Bar" -ErrorAction SilentlyContinue }
 function Get-Top { [System.Windows.Forms.SystemInformation]::WorkingArea.Top }
 
 $before = Get-Top
-Install-Bar
+# As after a download: open the file, and press the button on the card.
+$card = Start-Process $Exe -PassThru
+Start-Sleep 4
+Test-That "a downloaded copy offers to install itself" ([Win.User]::IsWindowVisible([Win.User]::FindWindowW("OrvynBar", "Orvyn Bar Setup")) -and -not (Test-Path $folder))
+Save-Screen "setup.png"
+Invoke-Key 0x0D
+Test-That "the button ends the card" $card.WaitForExit(20000)
 Start-Sleep 12
 $bar = Get-Bar
 Test-That "the installed bar runs, once" (@($bar).Count -eq 1)
@@ -76,6 +82,36 @@ Test-That "the arrow key goes through the panels" (-not $bar.HasExited)
 Invoke-Key 0x1B
 Start-Sleep 1
 Test-That "Esc closes the panel" (-not (Test-Panel))
+
+# The settings, with the keyboard alone: the control centre is two panels to the left of the Orb, and its last button
+# leads there. Then Servers, its last button, and a whole address.
+Invoke-Click 16 16
+Start-Sleep 1
+foreach ($key in 0x25, 0x25) { Invoke-Key $key; Start-Sleep -Milliseconds 700 }
+foreach ($key in 0x26, 0x0D) { Invoke-Key $key; Start-Sleep -Milliseconds 700 }
+Save-Screen "settings-general.png"
+foreach ($key in 0x09, 0x09, 0x0D) { Invoke-Key $key; Start-Sleep -Milliseconds 400 }
+Save-Screen "settings-apps.png"
+foreach ($key in 0x26, 0x0D) { Invoke-Key $key; Start-Sleep -Milliseconds 400 }
+Start-Sleep 6
+Save-Screen "settings-find.png"
+Invoke-Key 0x1B
+Start-Sleep -Milliseconds 400
+foreach ($key in 0x09, 0x09, 0x09, 0x0D) { Invoke-Key $key; Start-Sleep -Milliseconds 400 }
+foreach ($key in 0x26, 0x0D) { Invoke-Key $key; Start-Sleep -Milliseconds 400 }
+[System.Windows.Forms.SendKeys]::SendWait("Website{ENTER}")
+Start-Sleep -Milliseconds 400
+[System.Windows.Forms.SendKeys]::SendWait("https://example.com:8443/status")
+Start-Sleep -Milliseconds 400
+Save-Screen "settings-writing.png"
+Invoke-Key 0x0D
+Start-Sleep 1
+Save-Screen "settings-servers.png"
+$servers = (Get-Content "$env:APPDATA\Orvyn Bar\config.json" -Raw | ConvertFrom-Json).servers
+Test-That "a server written into the settings is in the file ($($servers | ConvertTo-Json -Compress))" (@($servers).Count -eq 1 -and $servers[0].name -eq "Website" -and $servers[0].host -eq "example.com" -and $servers[0].port -eq 8443)
+Invoke-Key 0x1B
+Start-Sleep 1
+Test-That "Esc closes the settings" (-not (Test-Panel) -and -not $bar.HasExited)
 
 Start-Process $installed
 Start-Sleep 2

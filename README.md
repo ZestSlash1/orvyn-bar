@@ -21,14 +21,11 @@ Windows keep clear of it, and it steps aside when something goes full screen.
 ### Windows
 
 1. Download [`orvyn-bar.exe`](https://github.com/ZestSlash1/orvyn-bar/releases/latest/download/orvyn-bar.exe).
-2. In the folder you saved it to, run:
+2. Open it and press **Install**.
 
-```powershell
-.\orvyn-bar.exe --install
-```
-
-That copies it to your user folder, starts it with Windows and lists it under **Installed apps**, where you can remove it
-again. It needs no administrator. Without `--install` it simply runs from where it is.
+That copies it to your user folder, starts it with Windows unless you switch that off, and lists it under **Installed
+apps**, where you can remove it again. It needs no administrator. **Just Try It** runs the bar from where it is. To update,
+do the same with the new file. In a script, `orvyn-bar.exe --install` installs it without asking.
 
 The file isn't signed with a paid certificate, so Windows may warn you the first time. Every
 [release](https://github.com/ZestSlash1/orvyn-bar/releases/latest) lists its SHA-256, and you can check that GitHub built it from this source:
@@ -77,7 +74,7 @@ Switch in the control centre. The light has three settings too: full, soft and o
 
 - **The app in front**, with its menus. On a Mac they are the app's real ones. On Windows they press that app's own
   shortcuts: browsers, terminals, editors and File Explorer have their own sets, and
-  [you can add more](docs/settings.md#menus).
+  you can change them and add more.
 - **The pill in the middle** shows what matters now: a server that stopped answering, then Claude Code at work, then music.
 - **Your apps.** On the first start it picks the six you use most, from a count Windows already keeps. On a Mac it takes the
   first six in your Dock.
@@ -94,7 +91,7 @@ Once a panel is open, move along the bar to look through the others, or use the 
 | --- | --- |
 | Memory, as Task Manager shows it | about 13 MB, with bars on two displays |
 | Processor | 1 to 2% of one core with the light moving |
-| Program | one file, 1 MB, fonts and icons included |
+| Program | one file, 1.2 MB, fonts and icons included |
 
 Measured on one PC: Windows 11, two 1080p displays, the main one at 239 Hz. The Windows compositor draws the glass and the
 light, so part of the cost shows up under Desktop Window Manager.
@@ -123,14 +120,15 @@ user folder, and the local connections of Docker and Tailscale.
 
 ## Settings
 
-One file, which the bar reads again as soon as you save it: [docs/settings.md](docs/settings.md).
+Choose **Bar Settings…** in the Orb menu. Your apps, servers, services and menus are all there, and so is everything else.
+It is kept in one file that you can also change by hand: [docs/settings.md](docs/settings.md).
 
 ## Build it
 
 ```sh
 git clone https://github.com/ZestSlash1/orvyn-bar
 cd orvyn-bar
-cargo run --release
+cargo run --release -- --run
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) explains how it is put together, and how to try changes in a demo window.

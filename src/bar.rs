@@ -93,6 +93,8 @@ pub enum Panel {
     Sound,
     Control,
     Calendar,
+    /// The settings. Nothing on the bar stands for them; the Orb's menu and the control centre lead there.
+    Settings,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]

@@ -29,6 +29,15 @@ pub struct Meter {
     pub white: bool,
 }
 
+/// A place to write in.
+pub struct Area {
+    /// Which line of the settings it is, and where its letters go.
+    pub line: usize,
+    pub r: Rect,
+    /// Where the caret is, if this one has the keyboard.
+    pub caret: Option<Rect>,
+}
+
 type Paint = Box<dyn Fn(&Pen)>;
 
 pub struct Scroll {
@@ -44,6 +53,7 @@ pub struct Page {
     pub hits: Vec<Hit>,
     pub meters: Vec<Meter>,
     pub scroll: Option<Scroll>,
+    pub areas: Vec<Area>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -101,6 +111,8 @@ impl Row {
 }
 
 #[derive(Clone)]
+// A menu has a few dozen of these at most, so their size does not matter.
+#[allow(clippy::large_enum_variant)]
 pub enum Part {
     Rule,
     Row(Row),
@@ -116,6 +128,7 @@ pub struct Builder<'a> {
     paint: Vec<Paint>,
     pub hits: Vec<Hit>,
     pub meters: Vec<Meter>,
+    pub areas: Vec<Area>,
     scroll: Option<Scroll>,
     /// While a scrolling part is being built: where it started, and what was painted before it.
     outer: Option<(f32, Vec<Paint>)>,
@@ -124,7 +137,8 @@ pub struct Builder<'a> {
 impl<'a> Builder<'a> {
     /// A panel of a fixed width.
     pub fn panel(g: &'a Gfx, theme: Theme, w: f32) -> Self {
-        Builder { g, theme, w, y: 14.0, pad: 14.0, paint: vec![], hits: vec![], meters: vec![], scroll: None, outer: None }
+        let (paint, hits, meters, areas) = (vec![], vec![], vec![], vec![]);
+        Builder { g, theme, w, y: 14.0, pad: 14.0, paint, hits, meters, areas, scroll: None, outer: None }
     }
 
     /// A list as wide as its longest row.
@@ -145,7 +159,8 @@ impl<'a> Builder<'a> {
 
     pub fn finish(mut self) -> Page {
         self.y += if self.pad > 14.0 { 6.0 } else { 14.0 };
-        Page { w: self.w.ceil(), h: self.y.ceil(), paint: self.paint, hits: self.hits, meters: self.meters, scroll: self.scroll }
+        let Builder { paint, hits, meters, scroll, areas, .. } = self;
+        Page { w: self.w.ceil(), h: self.y.ceil(), paint, hits, meters, scroll, areas }
     }
 
     pub fn inner(&self) -> f32 {

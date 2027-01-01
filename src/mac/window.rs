@@ -4,7 +4,7 @@ use crate::draw::api::{Visual, HWND, RECT};
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, Sel};
 use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType, CGAffineTransform, CGPoint, CGRect, CGSize};
@@ -30,6 +30,8 @@ pub enum Timer {
     Peek,
     /// The bar is back in its place.
     Back,
+    /// The caret in the settings blinks.
+    Caret,
     #[cfg(feature = "demo")]
     Demo,
 }
@@ -56,9 +58,67 @@ pub enum Event {
     Other(HWND),
     Release(HWND, f32, f32),
     Wheel(HWND, f32, f32),
-    Key(u16, bool),
+    Key(Stroke),
+    /// Letters, as the keyboard and the input method make them.
+    Text(String),
     /// Another app's window was pressed (true), or the panel lost the keyboard.
     Away(bool),
+}
+
+/// A key that was pressed, and the ones held down with it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Stroke {
+    pub code: u16,
+    /// What the key is called on this keyboard, whatever is held down.
+    pub letter: Option<char>,
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub cmd: bool,
+}
+
+impl Stroke {
+    fn of(e: &NSEvent) -> Stroke {
+        let held = |flag| e.modifierFlags().contains(flag);
+        Stroke {
+            code: e.keyCode(),
+            letter: e.charactersIgnoringModifiers().and_then(|s| s.to_string().to_lowercase().chars().next()),
+            shift: held(NSEventModifierFlags::Shift),
+            ctrl: held(NSEventModifierFlags::Control),
+            alt: held(NSEventModifierFlags::Option),
+            cmd: held(NSEventModifierFlags::Command),
+        }
+    }
+}
+
+thread_local! {
+    /// Where the caret is in the panel's window, in points from its top left, while letters go into a field.
+    static CARET: Cell<Option<CGRect>> = const { Cell::new(None) };
+    /// How many letters the input method is still working on, such as an accent that waits for its letter.
+    static MARKED: Cell<usize> = const { Cell::new(0) };
+    /// The input method had no use for the key.
+    static PASSED: Cell<bool> = const { Cell::new(false) };
+    static OVER_TEXT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Says where letters are written, or that they are not.
+pub fn write_at(caret: Option<CGRect>) {
+    CARET.set(caret);
+    if caret.is_none() {
+        MARKED.set(0);
+    }
+}
+
+/// Whether the pointer in the panel is the one for text.
+pub fn point_at_text(on: bool) {
+    if OVER_TEXT.replace(on) != on {
+        if on { NSCursor::IBeamCursor() } else { NSCursor::arrowCursor() }.set();
+    }
+}
+
+fn letters(text: &AnyObject) -> String {
+    let plain = text.downcast_ref::<NSString>().map(|s| s.to_string());
+    plain.or_else(|| text.downcast_ref::<NSAttributedString>().map(|s| s.string().to_string())).unwrap_or_default()
 }
 
 thread_local! {
@@ -319,7 +379,93 @@ define_class!(
 
         #[unsafe(method(keyDown:))]
         fn key(&self, e: &NSEvent) {
-            push(Event::Key(e.keyCode(), e.modifierFlags().contains(NSEventModifierFlags::Shift)));
+            let stroke = Stroke::of(e);
+            if CARET.get().is_none() || stroke.cmd || stroke.ctrl {
+                return push(Event::Key(stroke));
+            }
+            // The keyboard's input method goes first. What it has no use for comes back as a command.
+            PASSED.set(false);
+            self.interpretKeyEvents(&NSArray::from_slice(&[e]));
+            if PASSED.get() {
+                push(Event::Key(stroke));
+            }
+        }
+
+        /// Shortcuts with Command never become a `keyDown:` if anything else wants them.
+        #[unsafe(method(performKeyEquivalent:))]
+        fn shortcut(&self, e: &NSEvent) -> bool {
+            let stroke = Stroke::of(e);
+            if stroke.cmd {
+                push(Event::Key(stroke));
+            }
+            stroke.cmd
+        }
+    }
+
+    // SAFETY: the text belongs to `app`; here only the letters that come in and the place of the caret are known, and
+    // everything that asks for more is told that there is nothing.
+    unsafe impl NSTextInputClient for Surface {
+        #[unsafe(method(insertText:replacementRange:))]
+        fn insert(&self, text: &AnyObject, _: NSRange) {
+            MARKED.set(0);
+            push(Event::Text(letters(text)));
+        }
+
+        #[unsafe(method(doCommandBySelector:))]
+        fn command(&self, _: Sel) {
+            PASSED.set(true);
+        }
+
+        #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
+        fn mark(&self, text: &AnyObject, _: NSRange, _: NSRange) {
+            MARKED.set(letters(text).encode_utf16().count());
+        }
+
+        #[unsafe(method(unmarkText))]
+        fn unmark(&self) {
+            MARKED.set(0);
+        }
+
+        #[unsafe(method(selectedRange))]
+        fn selected(&self) -> NSRange {
+            NSRange::new(MARKED.get(), 0)
+        }
+
+        #[unsafe(method(markedRange))]
+        fn marked(&self) -> NSRange {
+            if MARKED.get() > 0 {
+                NSRange::new(0, MARKED.get())
+            } else {
+                NSRange::new(NSNotFound as usize, 0)
+            }
+        }
+
+        #[unsafe(method(hasMarkedText))]
+        fn has_marked(&self) -> bool {
+            MARKED.get() > 0
+        }
+
+        #[unsafe(method_id(attributedSubstringForProposedRange:actualRange:))]
+        fn part(&self, _: NSRange, _: NSRangePointer) -> Option<Retained<NSAttributedString>> {
+            None
+        }
+
+        #[unsafe(method_id(validAttributesForMarkedText))]
+        fn attributes(&self) -> Retained<NSArray<NSAttributedStringKey>> {
+            NSArray::new()
+        }
+
+        /// Where the list of an input method opens: under the caret.
+        #[unsafe(method(firstRectForCharacterRange:actualRange:))]
+        fn first_rect(&self, _: NSRange, _: NSRangePointer) -> NSRect {
+            let (c, tall) = (CARET.get().unwrap_or(CGRect::ZERO), self.bounds().size.height);
+            let at = CGRect::new(CGPoint::new(c.origin.x, tall - c.origin.y - c.size.height), c.size);
+            self.window().map_or(at, |w| w.convertRectToScreen(self.convertRect_toView(at, None)))
+        }
+
+        #[unsafe(method(characterIndexForPoint:))]
+        fn index(&self, _: NSPoint) -> usize {
+            0
         }
     }
 );

@@ -1,6 +1,15 @@
 //! Everything a click can do.
 use crate::config::{Light, Material};
+use crate::settings::Do;
 use crate::sources::media;
+
+#[cfg(windows)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Setup {
+    Install,
+    /// Only try the bar, or do nothing if one is running.
+    Leave,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Power {
@@ -24,7 +33,10 @@ pub enum Act {
     Open(String),
     TaskManager,
     DockerDesktop,
+    /// Open the settings file itself.
     EditSettings,
+    /// Something in the settings window.
+    Settings(Do),
     /// Press a shortcut in the app that was in front.
     Keys(String),
     Window(WindowAct),
@@ -49,6 +61,9 @@ pub enum Act {
     /// The volume slider; where on it was pressed says how loud.
     Volume,
     Quit,
+    /// A button on the card that installs the bar.
+    #[cfg(windows)]
+    Setup(Setup),
     /// Choose from the front app's own menus: a menu, an entry, and so on into submenus.
     #[cfg(target_os = "macos")]
     Pick(Vec<usize>),
@@ -64,6 +79,11 @@ pub enum Act {
 }
 
 impl Act {
+    /// Whether the thing itself shows where the pointer or the keyboard is, without a plate behind it.
+    pub fn shows_itself(&self) -> bool {
+        matches!(self, Act::Volume | Act::Settings(Do::Field(_)))
+    }
+
     /// Whether the panel stays open to show the result.
     pub fn stays(&self) -> bool {
         use Act::*;
@@ -81,6 +101,8 @@ impl Act {
                 | Material(_)
                 | Light(_)
                 | Awake
+                | AllDisplays
+                | Settings(_)
                 | OpenAtLogin
                 | Mute
                 | Volume

@@ -11,11 +11,14 @@ mod bar;
 mod config;
 #[cfg(feature = "demo")]
 mod demo;
+mod field;
 mod focus;
 mod format;
+mod forms;
 mod menus;
 mod page;
 mod panels;
+mod settings;
 mod sheet;
 mod state;
 mod theme;
@@ -33,6 +36,11 @@ mod apps;
 #[cfg(target_os = "macos")]
 #[path = "mac/apps.rs"]
 mod apps;
+#[cfg(windows)]
+mod clipboard;
+#[cfg(target_os = "macos")]
+#[path = "mac/clipboard.rs"]
+mod clipboard;
 #[cfg(windows)]
 mod draw;
 #[cfg(target_os = "macos")]
@@ -63,6 +71,8 @@ mod usage;
 #[cfg(target_os = "macos")]
 #[path = "mac/usage.rs"]
 mod usage;
+#[cfg(windows)]
+mod welcome;
 #[cfg(windows)]
 mod window;
 #[cfg(target_os = "macos")]

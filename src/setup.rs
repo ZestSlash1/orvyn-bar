@@ -11,6 +11,29 @@ const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const APPROVED: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
 const UNINSTALL: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Orvyn Bar");
 
+/// Where the program is once it is installed.
+fn place() -> PathBuf {
+    folder().join("Orvyn Bar.exe")
+}
+
+/// The version that is installed.
+pub fn installed() -> Option<String> {
+    place().is_file().then(|| read_text(UNINSTALL, w!("DisplayVersion"))).flatten()
+}
+
+/// Whether this copy should offer to install itself: it was just downloaded, and nobody has settled on running it from
+/// where it is, with its settings beside it or by letting it start with Windows.
+pub fn is_new_here() -> bool {
+    let Ok(here) = std::env::current_exe() else { return false };
+    let beside = here.parent().is_some_and(|p| p.join("config.json").is_file());
+    let starts = read_text(RUN, NAME).is_some_and(|run| run.to_lowercase().contains(&here.display().to_string().to_lowercase()));
+    !is_place(&here) && !beside && !starts
+}
+
+fn is_place(exe: &Path) -> bool {
+    exe.as_os_str().eq_ignore_ascii_case(place().as_os_str())
+}
+
 fn folder() -> PathBuf {
     PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default()).join("Programs\\Orvyn Bar")
 }
@@ -44,7 +67,9 @@ pub fn open_at_login(on: bool, exe: &Path) {
     unsafe {
         let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED, NAME);
         if on {
-            let _ = set_text(RUN, NAME, &format!("\"{}\"", exe.display()));
+            // A copy that runs from somewhere else would otherwise ask each time whether to install it.
+            let run = if is_place(exe) { "" } else { " --run" };
+            let _ = set_text(RUN, NAME, &format!("\"{}\"{run}", exe.display()));
         } else {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME);
         }
@@ -61,23 +86,35 @@ fn make_shortcut(exe: &Path) -> Result<()> {
     }
 }
 
-/// Copies the program into place, starts it with Windows and lists it under Installed apps. Returns the new path.
-pub fn install() -> std::io::Result<PathBuf> {
-    let here = std::env::current_exe()?;
-    let exe = folder().join("Orvyn Bar.exe");
-    std::fs::create_dir_all(folder())?;
-    if here != exe {
-        // The old copy may take a moment to let go of its file after it was asked to quit.
-        let mut tries = 0;
-        while let Err(e) = std::fs::copy(&here, &exe) {
-            tries += 1;
-            if tries > 30 {
-                return Err(e);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+/// Puts the program into its place in one go, so that there is never half a file there.
+fn copy(here: &Path, exe: &Path) -> std::io::Result<()> {
+    let new = exe.with_extension("new");
+    // Written anew rather than copied: a copy would keep the mark of a download, and Windows would ask about it at every
+    // start.
+    std::fs::write(&new, std::fs::read(here)?)?;
+    // The old one may take a moment to let go of its file after it was asked to quit.
+    let mut tries = 0;
+    while let Err(e) = std::fs::rename(&new, exe) {
+        tries += 1;
+        if tries > 30 {
+            let _ = std::fs::remove_file(&new);
+            return Err(e);
         }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    open_at_login(true, &exe);
+    Ok(())
+}
+
+/// Ends the bar that runs, copies the program into place and lists it under Installed apps, and lets it start with
+/// Windows if that is wanted. Returns the new path.
+pub fn install(login: bool) -> std::io::Result<PathBuf> {
+    crate::start::quit_running();
+    let (here, exe) = (std::env::current_exe()?, place());
+    std::fs::create_dir_all(folder())?;
+    if !is_place(&here) {
+        copy(&here, &exe)?;
+    }
+    open_at_login(login, &exe);
     let _ = make_shortcut(&exe);
     let quoted = format!("\"{}\"", exe.display());
     for (name, value) in [
