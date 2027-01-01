@@ -26,9 +26,11 @@ sleep 2
 "$program" --quit
 [ "$(bars)" = 0 ] && ok "it quits when asked" || fail "it quits when asked"
 
+rm "$agent"
 open "$app"
 sleep 5
 [ "$(bars)" = 1 ] && ok "it starts again" || fail "it starts again"
+[ ! -e "$agent" ] && ok "switched off, it stays off at login" || fail "switched off, it stays off at login"
 "$program" --uninstall
 [ "$(bars)" = 0 ] && [ ! -e "$agent" ] && ok "removing ends it and leaves nothing at login" || fail "removing it"
 rm -rf "$app"

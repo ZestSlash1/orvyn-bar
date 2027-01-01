@@ -14,6 +14,11 @@ $listed = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Orvyn Bar"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -Namespace Win -Name User -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint what, uint x, uint y, uint data, UIntPtr extra);
+[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint what, UIntPtr extra);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string kind, string title);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
 '@
 [Win.User]::SetProcessDPIAware() | Out-Null
 try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "The display keeps its size: $_" }
@@ -28,6 +33,13 @@ function Save-Screen($name) {
 function Test-That($what, $ok) { if ($ok) { Write-Host "ok    $what" } else { throw "Not so: $what" } }
 # Not -Wait: that would also wait for the bar that the installer starts.
 function Install-Bar { if (-not (Start-Process $Exe "--install" -PassThru).WaitForExit(20000)) { throw "Installing did not end" } }
+function Invoke-Click($x, $y) {
+    [Win.User]::SetCursorPos($x, $y) | Out-Null
+    Start-Sleep -Milliseconds 200
+    foreach ($what in 2, 4) { [Win.User]::mouse_event($what, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
+}
+function Invoke-Key($key) { foreach ($what in 0, 2) { [Win.User]::keybd_event($key, 0, $what, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 } }
+function Test-Panel { [Win.User]::IsWindowVisible([Win.User]::FindWindowW("OrvynBar", "Orvyn Bar panel")) }
 function Get-Bar { Get-Process "Orvyn Bar" -ErrorAction SilentlyContinue }
 function Get-Top { [System.Windows.Forms.SystemInformation]::WorkingArea.Top }
 
@@ -49,6 +61,21 @@ Test-That "it still runs" (-not $bar.HasExited)
 $private = (Get-Counter "\Process(Orvyn Bar)\Working Set - Private").CounterSamples[0].CookedValue
 "Memory, as Task Manager shows it: {0:N1} MB" -f ($private / 1MB)
 "Processor: {0:N2}% of one core over 15 seconds" -f (($bar.TotalProcessorTime - $cpu).TotalSeconds / 15 * 100)
+
+# Open the first panel with the pointer, then go through the others with the arrow key, as a person would.
+Invoke-Click 16 16
+Start-Sleep 1
+Test-That "a click on the Orb opens its panel" (Test-Panel)
+foreach ($i in 1..16) {
+    Save-Screen ("panel-{0:00}.png" -f $i)
+    Invoke-Key 0x27
+    Start-Sleep -Milliseconds 700
+    if (-not (Test-Panel)) { throw "Panel $($i + 1) did not open" }
+}
+Test-That "the arrow key goes through the panels" (-not $bar.HasExited)
+Invoke-Key 0x1B
+Start-Sleep 1
+Test-That "Esc closes the panel" (-not (Test-Panel))
 
 Start-Process $installed
 Start-Sleep 2

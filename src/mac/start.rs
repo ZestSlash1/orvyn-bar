@@ -50,12 +50,11 @@ pub fn main() {
         quit_running();
         return setup::uninstall();
     }
-    let first = !config::file().is_file();
     let Some(mut only_one) = lock_file() else { return };
     if !lock(&only_one) {
         return;
     }
     let _ = only_one.set_len(0).and_then(|_| only_one.rewind()).and_then(|_| write!(only_one, "{}", std::process::id()));
-    setup::settle(first);
+    setup::settle();
     app::run(app::Start::default());
 }

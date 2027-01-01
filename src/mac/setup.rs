@@ -48,15 +48,23 @@ pub fn open_at_login(on: bool, exe: &Path) {
     }
 }
 
-/// On the very first start from the Applications folder the bar sets itself to open at login. Later it only follows
-/// the app if that was moved.
-pub fn settle(first: bool) {
+/// Says that the bar was set to open at login once. From then on that is the person's choice.
+fn mark() -> PathBuf {
+    config::folder().join(".opens-at-login")
+}
+
+/// On its first start from the Applications folder the bar sets itself to open at login, even if it ran from somewhere
+/// else before. Later it only follows the app if that was moved.
+pub fn settle() {
     let Ok(exe) = std::env::current_exe() else { return };
     // macOS runs an app that was never moved from where it was downloaded out of a made-up, changing place.
     let lasting = !exe.to_string_lossy().contains("/AppTranslocation/");
     let installed = exe.to_string_lossy().contains("/Applications/") && lasting;
     let moved = || lasting && std::fs::read_to_string(agent()).is_ok_and(|now| now != words(&exe));
-    if first && installed || moved() {
+    if installed && !mark().exists() {
+        open_at_login(true, &exe);
+        let _ = std::fs::write(mark(), "");
+    } else if moved() {
         open_at_login(true, &exe);
     }
 }
@@ -64,4 +72,5 @@ pub fn settle(first: bool) {
 /// Removes what opening at login added. The settings stay, in case the person comes back.
 pub fn uninstall() {
     open_at_login(false, Path::new(""));
+    let _ = std::fs::remove_file(mark());
 }
