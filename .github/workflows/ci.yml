@@ -50,15 +50,14 @@ jobs:
           ./target/release/orvyn-bar --demo pictures/laptop --laptop
           ls pictures pictures/laptop
       - name: Measure it after every panel was open
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: |
-          mkdir -p pictures/used
-          ls -l "/System/Library/Desktop Pictures" | head -30
           file=$(find "/System/Library/Desktop Pictures" -maxdepth 2 \( -name '*.heic' -o -name '*.jpg' \) -size +1M | head -1)
           test -n "$file"
+          mkdir -p pictures/used pictures/used-laptop
           ./target/release/orvyn-bar --demo pictures/used "--wallpaper=$file"
-          echo "$file" >> pictures/used/memory.txt
-          cat pictures/used/memory.txt
+          ./target/release/orvyn-bar --demo pictures/used-laptop --laptop "--wallpaper=$file"
+          grep -i footprint pictures/used*/memory.txt
       - name: Package
         run: bash packaging/mac/package.sh
       - name: Run the app and measure it
