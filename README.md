@@ -107,7 +107,7 @@ for less motion.
 | Memory, as Activity Monitor shows it, just started | 11 MB | 8 MB |
 | After every panel was open | 16 MB | 18 MB |
 | The same, drawn for a Retina display | 18 MB | 24 MB |
-| Processor, with nothing going on | about 0.2% of one core | about 0.2% of one core |
+| Processor, with nothing going on | under 0.5% of one core | under 0.5% of one core |
 
 Measured on GitHub's Macs with macOS 15 and one display. The two rows with panels come from the demo, with a wallpaper of
 Apple's. macOS itself draws the glass and the light, so part of the cost shows up under WindowServer.
