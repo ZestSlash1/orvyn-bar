@@ -28,6 +28,10 @@ cargo run --release --features demo -- --demo pictures
 
 `packaging/mac/package.sh` builds the Mac app for both processors, and `packaging/mac/measure.sh` says what it costs.
 
+On every push, GitHub installs the bar on a fresh Windows computer and two Macs, opens it and removes it again. The scripts
+are `packaging/windows/check.ps1` and `packaging/mac/check.sh`. Leave them to GitHub: on your own computer they would replace
+the bar you use.
+
 Before you open a pull request:
 
 ```sh
