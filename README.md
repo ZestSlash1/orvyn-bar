@@ -7,10 +7,10 @@
 &nbsp;·&nbsp;
 <a href="https://github.com/ZestSlash1/orvyn-bar/releases/latest/download/Orvyn-Bar-macOS.zip"><b>Download for Mac</b></a>
 &nbsp;·&nbsp;
-<a href="https://github.com/ZestSlash1/orvyn-bar/raw/main/docs/film.mp4">The film with sound</a> (54 seconds, 10 MB)
+<a href="https://zestslash1.github.io/orvyn-bar/#film">Watch the film with sound</a>
 </p>
 
-<p align="center"><img src="docs/film.webp" width="100%" alt="Scenes from the film: the bar, its panels for servers, graphics, network, sound and calendar, and its three finishes"></p>
+<p align="center"><a href="https://zestslash1.github.io/orvyn-bar/#film"><img src="docs/film.webp" width="100%" alt="Scenes from the film: the bar, its panels for servers, graphics, network, sound and calendar, and its three finishes"></a></p>
 
 It puts what you keep checking in one line at the top of the screen: the app in front and its menus, what is playing, what
 Claude Code is working on, the apps you use most, your servers, your graphics card, the network, the sound and the time.

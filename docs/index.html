@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orvyn Bar: a menu bar for Windows and Mac</title>
+<meta name="description" content="A menu bar for Windows and Mac, made of glass and light. Free, open source and native. Watch the film and download it.">
+<meta name="theme-color" content="#eeecf5">
+<link rel="canonical" href="https://zestslash1.github.io/orvyn-bar/">
+<link rel="icon" type="image/png" href="site/orb.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Orvyn Bar">
+<meta property="og:description" content="A menu bar for Windows and Mac, made of glass and light. Free and open source.">
+<meta property="og:url" content="https://zestslash1.github.io/orvyn-bar/">
+<meta property="og:image" content="https://zestslash1.github.io/orvyn-bar/site/card.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="The name Orvyn Bar above the bar itself, in a white studio">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="site/geist.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face { font-family: Geist; src: url(site/geist.woff2) format("woff2"); font-weight: 100 900; font-display: swap }
+:root {
+  color-scheme: light;
+  --paper: #f1f0f6; --ink: #17161c; --soft: #5d5b69; --line: #d9d7e3; --glass: #1d1a2c;
+  --light: conic-gradient(from var(--turn), #4aa8ff, #7a5cff, #e04fd8, #ff8fb4, #7a5cff, #4aa8ff);
+}
+@property --turn { syntax: "<angle>"; inherits: true; initial-value: 210deg }
+@keyframes turn { to { --turn: 570deg } }
+* { box-sizing: border-box; margin: 0 }
+html { scroll-behavior: smooth; scroll-padding-top: 72px; -webkit-text-size-adjust: 100% }
+body { background: var(--paper); color: var(--ink); font: 400 17px/1.55 Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased }
+a { color: inherit; text-underline-offset: .2em; text-decoration-thickness: 1px }
+:focus-visible { outline: 2px solid #4b43f0; outline-offset: 3px; border-radius: 8px }
+img, video { display: block; max-width: 100%; height: auto }
+.in { width: min(1120px, 100% - 40px); margin-inline: auto }
+
+/* The bar, as the way around the page */
+.bar { position: sticky; top: 0; z-index: 5; background: var(--glass); color: #f6f5fb; font-size: 14px }
+.bar::after { content: ""; position: absolute; inset: auto 0 -1px; height: 2px; background: linear-gradient(90deg, #4aa8ff, #7a5cff, #e04fd8, #7a5cff, #4aa8ff) }
+.bar nav { display: flex; align-items: center; height: 44px; padding-inline: 14px; gap: 2px; white-space: nowrap }
+.bar a { text-decoration: none; padding: 5px 10px; border-radius: 7px }
+.bar a:hover { background: #ffffff24 }
+.bar .name { display: flex; align-items: center; gap: 9px; font-weight: 600; padding-left: 4px }
+.bar time { margin-left: auto; padding-inline: 10px; font-weight: 500; font-variant-numeric: tabular-nums }
+
+header { text-align: center; padding: clamp(48px, 8vw, 96px) 0 clamp(36px, 5vw, 60px) }
+h1 { font-size: clamp(60px, 13.5vw, 168px); line-height: .95; letter-spacing: -.055em; font-weight: 600 }
+.say { font-size: clamp(20px, 2.6vw, 30px); line-height: 1.3; letter-spacing: -.015em; color: var(--soft); margin: clamp(20px, 3vw, 32px) auto 0; max-width: 24em; text-wrap: balance }
+.get { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 32px }
+.button { display: inline-block; text-decoration: none; font-weight: 500; padding: 13px 24px; border-radius: 99px; background: #fff; box-shadow: inset 0 0 0 1px var(--line); transition: transform .2s }
+.button:hover { transform: translateY(-1px) }
+.button.first { background: var(--ink); color: #fff; box-shadow: none }
+.small { font-size: 15px; color: var(--soft); margin-top: 16px }
+
+.film { position: relative; border-radius: 22px; padding: 2px; background: var(--light); animation: turn 14s linear infinite; box-shadow: 0 40px 90px -40px #3b2c8c66 }
+.film video { width: 100%; aspect-ratio: 16 / 9; border-radius: 20px; background: #e9e7f0 }
+.play { position: absolute; inset: 2px; border: 0; border-radius: 20px; background: none; cursor: pointer; display: grid; place-items: center; font: inherit }
+.play[hidden] { display: none }
+.play span { display: flex; align-items: center; gap: 12px; background: #1d1a2cf0; color: #fff; font-weight: 500; font-size: 18px; padding: 16px 28px 16px 24px; border-radius: 99px; box-shadow: 0 16px 40px -12px #1d1a2c99; transition: transform .25s }
+.play:hover span { transform: scale(1.04) }
+
+section { padding-top: clamp(80px, 11vw, 148px) }
+h2 { font-size: clamp(34px, 5vw, 60px); line-height: 1.04; letter-spacing: -.04em; font-weight: 600; text-wrap: balance }
+h2 + p { font-size: 19px; color: var(--soft); max-width: 36em; margin-top: 16px; text-wrap: pretty }
+.shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(12px, 2vw, 26px); margin-top: 40px; padding: 0; list-style: none }
+.shots i { display: block; aspect-ratio: 576 / 654; border-radius: 18px; background: 0 0 / 309.72% 100% no-repeat }
+.shots li:nth-child(2) i { background-position-x: 50% }
+.shots li:nth-child(3) i { background-position-x: 100% }
+.panels i { background-image: url(site/panels.webp) }
+.materials i { background-image: url(site/materials.webp) }
+.shots b { display: block; font-weight: 600; margin-top: 16px }
+.shots span { color: var(--soft); display: block; max-width: 22em }
+
+table { border-collapse: collapse; width: 100%; margin-top: 36px; font-variant-numeric: tabular-nums }
+th, td { text-align: left; padding: 15px 16px 15px 0; border-top: 1px solid var(--line); font-weight: 400; vertical-align: top }
+thead td { border: 0 }
+thead th { border: 0; font-weight: 600; padding-bottom: 10px }
+tbody th { color: var(--soft) }
+
+.ways { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 40px }
+.way { background: #fff; border-radius: 22px; padding: clamp(24px, 3.4vw, 40px) }
+.way, .way > * { min-width: 0 }
+h3 { font-size: 26px; letter-spacing: -.025em; font-weight: 600 }
+ol { padding-left: 1.25em; margin: 18px 0 }
+li + li { margin-top: 10px }
+.shots li + li { margin-top: 0 }
+code { font: 500 14px/1.5 ui-monospace, Consolas, Menlo, monospace }
+.command { display: flex; align-items: center; gap: 10px; background: var(--glass); color: #f6f5fb; border-radius: 12px; padding: 8px 8px 8px 16px; margin-top: 10px }
+.command code { flex: 1; overflow-x: auto; white-space: nowrap }
+.command button { font: 500 14px Geist, sans-serif; color: inherit; background: #ffffff24; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer }
+.command button:hover { background: #ffffff3a }
+.command :focus-visible { outline-color: #b9b4ff }
+.note { font-size: 15px; color: var(--soft) }
+footer { margin-top: clamp(80px, 11vw, 148px); border-top: 1px solid var(--line); padding: 28px 0 44px; font-size: 15px; color: var(--soft) }
+footer .in { display: flex; flex-wrap: wrap; gap: 8px 26px }
+footer span { margin-right: auto }
+
+@media (max-width: 760px) {
+  .ways { grid-template-columns: 1fr }
+  .shots { grid-template-columns: 1fr; gap: 36px }
+  .shots i { max-width: 420px }
+  .film { border-radius: 15px } .film video, .play { border-radius: 13px }
+  .play span { font-size: 16px; padding: 12px 20px 12px 17px }
+  .bar .wide { display: none }
+  th, td { padding-right: 10px; font-size: 16px }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } .film { animation: none } .button, .play span { transition: none } }
+</style>
+</head>
+<body>
+<div class="bar"><nav aria-label="Page">
+  <a class="name" href="#top"><img src="site/orb.png" width="22" height="22" alt="">Orvyn Bar</a>
+  <a class="wide" href="#film">Film</a>
+  <a class="wide" href="#panels">Panels</a>
+  <a href="#install">Install</a>
+  <a href="https://github.com/ZestSlash1/orvyn-bar">GitHub</a>
+  <time aria-hidden="true"></time>
+</nav></div>
+
+<main>
+<header class="in" id="top">
+  <h1>Orvyn Bar</h1>
+  <p class="say">A menu bar for Windows and&nbsp;Mac,<br>made of glass and light.</p>
+  <div class="get">
+    <a class="button first" id="win" href="https://github.com/ZestSlash1/orvyn-bar/releases/latest/download/orvyn-bar.exe">Download for Windows</a>
+    <a class="button" id="mac" href="https://github.com/ZestSlash1/orvyn-bar/releases/latest/download/Orvyn-Bar-macOS.zip">Download for Mac</a>
+  </div>
+  <p class="small">Free and open source. <a href="#install">How to install it</a></p>
+</header>
+
+<div class="in" id="film">
+  <div class="film">
+    <video src="film.mp4" poster="site/poster.jpg" width="1920" height="1080" controls playsinline preload="metadata" aria-label="The Orvyn Bar film, 54 seconds, with music and words on screen"></video>
+    <button class="play" type="button" hidden><span><svg width="15" height="17" viewBox="0 0 15 17" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 1.5v14l12-7z"/></svg>Play with sound</span></button>
+  </div>
+</div>
+
+<section class="in" id="panels">
+  <h2>Everything you check, one click away.</h2>
+  <p>The app in front and its menus, what is playing, what Claude Code is working on, your apps, servers, network and time. All in one line at the top of the screen.</p>
+  <ul class="shots panels">
+    <li><i></i><b>Compute</b><span>Processor, memory and graphics card, with the services you run.</span></li>
+    <li><i></i><b>Sound</b><span>Volume, output and the song. Scroll on the speaker to change the volume.</span></li>
+    <li><i></i><b>Calendar</b><span>The month, a click on the clock away.</span></li>
+  </ul>
+</section>
+
+<section class="in">
+  <h2>Three finishes.</h2>
+  <p>Switch in the control centre. The light around the glass can be full, soft or off.</p>
+  <ul class="shots materials">
+    <li><i></i><b>Obsidian</b><span>Solid and dark.</span></li>
+    <li><i></i><b>Frosted</b><span>Blurs and deepens what is behind it.</span></li>
+    <li><i></i><b>Clear</b><span>Lets the desktop through.</span></li>
+  </ul>
+</section>
+
+<section class="in">
+  <h2>Small on purpose.</h2>
+  <p>Native Rust, with no browser inside. The system draws the glass and the light.</p>
+  <table>
+    <thead><tr><td></td><th scope="col">Windows</th><th scope="col">Mac</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Memory</th><td>About 13 MB</td><td>8 to 24 MB</td></tr>
+      <tr><th scope="row">Download</th><td>1 MB</td><td>1.5 MB</td></tr>
+      <tr><th scope="row">Account, tracking</th><td>None</td><td>None</td></tr>
+    </tbody>
+  </table>
+  <p class="small">Windows was measured on one PC with bars on two displays, the Mac on GitHub's own Macs. <a href="https://github.com/ZestSlash1/orvyn-bar#small-on-purpose">All the figures</a></p>
+</section>
+
+<section class="in" id="install">
+  <h2>Put it on your computer.</h2>
+  <div class="ways">
+    <div class="way">
+      <h3>Windows 11</h3>
+      <ol>
+        <li><a href="https://github.com/ZestSlash1/orvyn-bar/releases/latest/download/orvyn-bar.exe">Download orvyn-bar.exe</a>.</li>
+        <li>Open a terminal in the folder you saved it to, and run:
+          <div class="command"><code>.\orvyn-bar.exe --install</code><button type="button" hidden>Copy</button></div></li>
+      </ol>
+      <p class="note">It needs no administrator. The file isn't signed with a paid certificate, so Windows may warn you the first time. You can remove it under Installed apps.</p>
+    </div>
+    <div class="way">
+      <h3>Mac, macOS 11 or later</h3>
+      <ol>
+        <li><a href="https://github.com/ZestSlash1/orvyn-bar/releases/latest/download/Orvyn-Bar-macOS.zip">Download the app</a>, open the zip and move Orvyn Bar to Applications.</li>
+        <li>Open it. macOS stops it the first time, because it isn't signed with a paid certificate.</li>
+        <li>Go to System Settings, then Privacy &amp; Security, and press Open Anyway.</li>
+      </ol>
+      <p class="note">For Intel and Apple Silicon. The Mac version is new and has only run on GitHub's own Macs so far. <a href="https://github.com/ZestSlash1/orvyn-bar/issues">Tell us if something is off</a>.</p>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer><div class="in">
+  <span>Orvyn Bar, under the MIT licence</span>
+  <a href="https://github.com/ZestSlash1/orvyn-bar">Code</a>
+  <a href="https://github.com/ZestSlash1/orvyn-bar/releases">All versions</a>
+  <a href="https://github.com/ZestSlash1/orvyn-bar/blob/main/docs/settings.md">Settings</a>
+  <a href="site/Geist-OFL.txt">Font licence</a>
+</div></footer>
+
+<script>
+const $ = s => document.querySelector(s)
+// Until the film plays, one clear button stands in for the browser's own controls.
+const film = $('video'), play = $('.play')
+film.controls = false
+play.hidden = false
+play.onclick = () => film.play()
+film.onplay = () => { const had = document.activeElement === play; play.hidden = true; film.controls = true; if (had) film.focus() }
+// Someone on a Mac sees the Mac's download first.
+if (/Mac/.test(navigator.platform) && navigator.maxTouchPoints < 2) {
+  $('#mac').classList.add('first'); $('#win').classList.remove('first'); $('.get').prepend($('#mac'))
+}
+const copy = $('.command button')
+if (navigator.clipboard) {
+  copy.hidden = false
+  copy.onclick = async () => { await navigator.clipboard.writeText($('.command code').textContent); copy.textContent = 'Copied'; setTimeout(() => copy.textContent = 'Copy', 1600) }
+}
+const tick = () => { $('.bar time').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }
+tick(); setInterval(tick, 5000)
+</script>
+</body>
+</html>
